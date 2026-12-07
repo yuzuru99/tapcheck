@@ -16,7 +16,9 @@ import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { AppConfig } from '@/constants/app-config'
 import { theme } from '@/constants/theme'
 import { TokenRow } from '@/components/ui/token-row'
+import { Pill } from '@/components/ui/pill'
 import { SkeletonRow } from '@/components/ui/skeleton'
+import { LogOut, PenLine, UserSearch, Wallet as WalletIcon } from 'lucide-react-native'
 import { useNetwork } from '@/features/network/use-network'
 import { fetchWalletSentinel, type WalletResponse } from '@/services/tapcheck-api'
 
@@ -128,61 +130,100 @@ export function WalletTab({
         />
       }
     >
-      <View style={styles.topRow}>
-        <View style={styles.identityRow}>
-          <Text style={styles.handleText}>
-            {walletData?.skrDomain ??
-              (activeAddress
-                ? `${activeAddress.slice(0, 4)}...${activeAddress.slice(-4)}`
-                : 'Not Connected')}
-          </Text>
+      <View style={styles.hero}>
+        <View style={styles.heroGlow} pointerEvents="none" />
+        <View style={styles.heroTop}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.heroKicker}>WALLET SENTINEL</Text>
+            <Text style={styles.handleText} numberOfLines={1}>
+              {walletData?.skrDomain ??
+                (activeAddress
+                  ? `${activeAddress.slice(0, 4)}…${activeAddress.slice(-4)}`
+                  : 'Not connected')}
+            </Text>
+          </View>
+          <Pressable
+            style={[styles.netPill, { borderColor: isDevnet ? theme.amber : theme.emerald }]}
+            onPress={handleToggleNetwork}
+            accessibilityRole="button"
+            accessibilityLabel={`Network ${isDevnet ? 'devnet' : 'mainnet'}, tap to switch`}
+          >
+            <Text
+              style={[styles.netPillText, { color: isDevnet ? theme.amber : theme.emerald }]}
+            >
+              {isDevnet ? 'DEVNET' : 'MAINNET'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.badgeLine}>
           {walletData?.seeker.hasGenesisToken ? (
-            <View style={styles.sgtBadge}>
-              <Text style={styles.sgtText}>SGT Verified</Text>
-            </View>
+            <Pill label="SGT VERIFIED" tone="emerald" />
+          ) : (
+            <Pill label="NO SGT" tone="neutral" />
+          )}
+          {previewSample ? <Pill label="SAMPLE · READ-ONLY" tone="purple" /> : null}
+          {inspectedWallet || manualWalletQuery ? (
+            <Pill label="INSPECTING" tone="purple" />
           ) : null}
         </View>
-        <Pressable style={styles.netPill} onPress={handleToggleNetwork}>
-          <Text style={styles.netPillText}>{isDevnet ? 'Devnet' : 'Mainnet'}</Text>
-        </Pressable>
-      </View>
 
-      <View style={styles.walletControls}>
-        {account ? (
-          <Pressable style={styles.secondaryBtn} onPress={() => void disconnect()}>
-            <Text style={styles.secondaryBtnText}>Disconnect</Text>
+        <View style={styles.walletControls}>
+          {account ? (
+            <Pressable
+              style={styles.secondaryBtn}
+              onPress={() => void disconnect()}
+              accessibilityRole="button"
+              accessibilityLabel="Disconnect wallet"
+            >
+              <LogOut size={13} color={theme.text} strokeWidth={2.4} />
+              <Text style={styles.secondaryBtnText}>Disconnect</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              style={styles.primaryBtn}
+              onPress={() => void connect()}
+              accessibilityRole="button"
+              accessibilityLabel="Connect Seeker wallet"
+            >
+              <WalletIcon size={14} color={theme.inkOnAccent} strokeWidth={2.6} />
+              <Text style={styles.primaryBtnText}>Connect Seeker / MWA</Text>
+            </Pressable>
+          )}
+          <Pressable
+            style={styles.secondaryBtn}
+            onPress={() => void handleDevnetTestSign()}
+            accessibilityRole="button"
+            accessibilityLabel="Test MWA sign"
+          >
+            <PenLine size={13} color={theme.text} strokeWidth={2.4} />
+            <Text style={styles.secondaryBtnText}>Test sign</Text>
           </Pressable>
-        ) : (
-          <Pressable style={styles.primaryBtn} onPress={() => void connect()}>
-            <Text style={styles.primaryBtnText}>Connect Seeker / MWA</Text>
-          </Pressable>
-        )}
-        <Pressable style={styles.secondaryBtn} onPress={() => void handleDevnetTestSign()}>
-          <Text style={styles.secondaryBtnText}>Test MWA Sign</Text>
-        </Pressable>
-      </View>
+        </View>
 
-      {signStatus ? (
-        <Pressable
-          disabled={!txSignature}
-          onPress={() => {
-            if (txSignature) {
-              const clusterParam = isDevnet ? '?cluster=devnet' : ''
-              void WebBrowser.openBrowserAsync(
-                `https://solscan.io/tx/${encodeURIComponent(txSignature)}${clusterParam}`,
-              )
-            }
-          }}
-        >
-          <Text style={[styles.signStatus, txSignature && { textDecorationLine: 'underline' }]}>
-            {signStatus}
-          </Text>
-        </Pressable>
-      ) : null}
+        {signStatus ? (
+          <Pressable
+            disabled={!txSignature}
+            onPress={() => {
+              if (txSignature) {
+                const clusterParam = isDevnet ? '?cluster=devnet' : ''
+                void WebBrowser.openBrowserAsync(
+                  `https://solscan.io/tx/${encodeURIComponent(txSignature)}${clusterParam}`,
+                )
+              }
+            }}
+          >
+            <Text style={[styles.signStatus, txSignature && { textDecorationLine: 'underline' }]}>
+              {signStatus}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
 
       <View style={styles.walletSearchRow}>
+        <UserSearch size={15} color={theme.textDisabled} strokeWidth={2.4} />
         <TextInput
-          placeholder="Inspect any Solana wallet or .skr domain"
+          placeholder="Inspect wallet address or .skr"
           placeholderTextColor={theme.textMuted}
           value={manualWalletInput}
           onChangeText={setManualWalletInput}
@@ -259,36 +300,18 @@ export function WalletTab({
 
       {walletData && !loading ? (
         <>
-          <View style={[styles.card, { borderColor: theme.emeraldBorder, backgroundColor: theme.surfaceElevated }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={styles.muted}>Portfolio Value (Solana)</Text>
-              {walletData.seeker.hasGenesisToken ? (
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 5,
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    borderRadius: 999,
-                    backgroundColor: theme.emeraldBg,
-                    borderWidth: 1,
-                    borderColor: theme.emeraldBorder,
-                  }}
-                >
-                  <Text style={{ color: theme.emerald, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.4 }}>
-                    SGT VERIFIED
-                  </Text>
-                </View>
-              ) : null}
+          <View style={styles.portfolioCard}>
+            <View style={styles.portTop}>
+              <Text style={styles.portKicker}>PORTFOLIO VALUE</Text>
+              {walletData.seeker.hasGenesisToken ? <Pill label="SGT" tone="emerald" /> : null}
             </View>
             <Text style={styles.bigBalance}>
               ${walletData.portfolio.totalValueUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}
             </Text>
-            {walletData.skrDomain ? (
-              <Text style={styles.muted}>{walletData.skrDomain}</Text>
-            ) : null}
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+            <Text style={styles.portSub}>
+              {walletData.skrDomain ?? 'Solana wallet'} · {isDevnet ? 'Devnet' : 'Mainnet'}
+            </Text>
+            <View style={styles.pnlRow}>
               <View style={styles.pnlTile}>
                 <Text style={styles.pnlLabel}>REALISED</Text>
                 <Text
@@ -391,6 +414,27 @@ export function WalletTab({
 
 const styles = StyleSheet.create({
   scroll: { padding: 16, gap: 12, paddingBottom: 32 },
+  hero: {
+    backgroundColor: theme.surface,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 16,
+    overflow: 'hidden',
+    gap: 10,
+  },
+  heroGlow: {
+    position: 'absolute',
+    top: -80,
+    right: -60,
+    width: 200,
+    height: 200,
+    borderRadius: 100,
+    backgroundColor: 'rgba(61,220,151,0.10)',
+  },
+  heroTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  heroKicker: { color: theme.emerald, fontSize: 9.5, fontWeight: '800', letterSpacing: 1.4 },
+  badgeLine: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   handleText: { color: theme.text, fontSize: 18, fontWeight: '800' },
@@ -413,40 +457,55 @@ const styles = StyleSheet.create({
   },
   netPillText: { color: theme.emerald, fontSize: 12, fontWeight: '700' },
   walletControls: { flexDirection: 'row', gap: 10 },
-  walletSearchRow: { flexDirection: 'row', gap: 8 },
-  walletInput: {
-    flex: 1,
+  walletSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     backgroundColor: theme.surface,
     borderColor: theme.border,
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    borderRadius: 14,
+    paddingLeft: 12,
+    paddingRight: 5,
+    height: 48,
+  },
+  walletInput: {
+    flex: 1,
     color: theme.text,
     fontSize: 13,
+    paddingVertical: 0,
+    backgroundColor: 'transparent',
   },
   walletGoBtn: {
     backgroundColor: theme.emerald,
     borderRadius: 10,
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
+    height: 38,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   primaryBtn: {
     flex: 1,
+    flexDirection: 'row',
+    gap: 7,
     backgroundColor: theme.emerald,
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  primaryBtnText: { color: '#06100C', fontWeight: '800', fontSize: 13 },
+  primaryBtnText: { color: theme.inkOnAccent, fontWeight: '800', fontSize: 13 },
   secondaryBtn: {
     flex: 1,
-    backgroundColor: theme.surface,
+    flexDirection: 'row',
+    gap: 6,
+    backgroundColor: theme.bgSoft,
     borderColor: theme.border,
     borderWidth: 1,
     borderRadius: 12,
     paddingVertical: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   secondaryBtnText: { color: theme.text, fontWeight: '700', fontSize: 13 },
   signStatus: { color: theme.emerald, fontSize: 12, fontWeight: '600', textAlign: 'center' },
@@ -467,8 +526,19 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 10,
   },
-  bigBalance: { color: theme.text, fontSize: 30, fontWeight: '800', letterSpacing: -0.6, marginTop: 4 },
-  pnlRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  portfolioCard: {
+    backgroundColor: theme.surface,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: theme.emeraldBorder,
+    padding: 16,
+    gap: 4,
+  },
+  portTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  portKicker: { color: theme.textDisabled, fontSize: 9.5, fontWeight: '800', letterSpacing: 1.2 },
+  portSub: { color: theme.textMuted, fontSize: 11.5, fontWeight: '600' },
+  bigBalance: { color: theme.text, fontSize: 34, fontWeight: '900', letterSpacing: -1.2, marginTop: 2 },
+  pnlRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
   pnlTile: {
     flex: 1,
     backgroundColor: theme.bgSoft,
