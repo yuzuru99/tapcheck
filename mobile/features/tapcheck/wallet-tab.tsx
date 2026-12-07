@@ -15,6 +15,8 @@ import {
 import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { AppConfig } from '@/constants/app-config'
 import { theme } from '@/constants/theme'
+import { TokenRow } from '@/components/ui/token-row'
+import { SkeletonRow } from '@/components/ui/skeleton'
 import { useNetwork } from '@/features/network/use-network'
 import { fetchWalletSentinel, type WalletResponse } from '@/services/tapcheck-api'
 
@@ -238,9 +240,13 @@ export function WalletTab({
       )}
 
       {loading ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator color={theme.emerald} size="large" />
-          <Text style={styles.muted}>Loading CoinGecko Wallet Balances, PnL & Insights...</Text>
+        <View style={styles.card}>
+          <Text style={styles.muted}>Loading CoinGecko wallet balances, PnL &amp; insights…</Text>
+          <View style={{ marginTop: 12 }}>
+            <SkeletonRow />
+            <SkeletonRow />
+            <SkeletonRow />
+          </View>
         </View>
       ) : null}
 
@@ -253,47 +259,73 @@ export function WalletTab({
 
       {walletData && !loading ? (
         <>
-          <View style={styles.card}>
-            <Text style={styles.muted}>Portfolio Value (Solana)</Text>
+          <View style={[styles.card, { borderColor: theme.emeraldBorder, backgroundColor: theme.surfaceElevated }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={styles.muted}>Portfolio Value (Solana)</Text>
+              {walletData.seeker.hasGenesisToken ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                    backgroundColor: theme.emeraldBg,
+                    borderWidth: 1,
+                    borderColor: theme.emeraldBorder,
+                  }}
+                >
+                  <Text style={{ color: theme.emerald, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.4 }}>
+                    SGT VERIFIED
+                  </Text>
+                </View>
+              ) : null}
+            </View>
             <Text style={styles.bigBalance}>
               ${walletData.portfolio.totalValueUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}
             </Text>
-            <View style={styles.pnlRow}>
-              <Text style={styles.muted}>
-                Realised:{' '}
+            {walletData.skrDomain ? (
+              <Text style={styles.muted}>{walletData.skrDomain}</Text>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+              <View style={styles.pnlTile}>
+                <Text style={styles.pnlLabel}>REALISED</Text>
                 <Text
-                  style={{
-                    color:
-                      (walletData.portfolio.realisedPnlUsd ?? 0) >= 0
-                        ? theme.emerald
-                        : theme.red,
-                    fontWeight: '700',
-                  }}
+                  style={[
+                    styles.pnlValue,
+                    {
+                      color:
+                        (walletData.portfolio.realisedPnlUsd ?? 0) >= 0 ? theme.emerald : theme.red,
+                    },
+                  ]}
                 >
                   {formatSignedUsd(walletData.portfolio.realisedPnlUsd)}
                 </Text>
-              </Text>
-              <Text style={styles.muted}>
-                Unrealised:{' '}
+              </View>
+              <View style={styles.pnlTile}>
+                <Text style={styles.pnlLabel}>UNREALISED</Text>
                 <Text
-                  style={{
-                    color:
-                      (walletData.portfolio.unrealisedPnlUsd ?? 0) >= 0
-                        ? theme.emerald
-                        : theme.red,
-                    fontWeight: '700',
-                  }}
+                  style={[
+                    styles.pnlValue,
+                    {
+                      color:
+                        (walletData.portfolio.unrealisedPnlUsd ?? 0) >= 0
+                          ? theme.emerald
+                          : theme.red,
+                    },
+                  ]}
                 >
                   {formatSignedUsd(walletData.portfolio.unrealisedPnlUsd)}
                 </Text>
-              </Text>
+              </View>
+              <View style={styles.pnlTile}>
+                <Text style={styles.pnlLabel}>SKR</Text>
+                <Text style={[styles.pnlValue, { color: theme.text }]}>
+                  {walletData.seeker.skrBalance.toLocaleString()}
+                </Text>
+              </View>
             </View>
-            <Text style={styles.muted}>
-              SKR Balance:{' '}
-              <Text style={{ color: theme.text, fontWeight: '700' }}>
-                {walletData.seeker.skrBalance.toLocaleString()} SKR
-              </Text>
-            </Text>
           </View>
 
           <View style={styles.card}>
@@ -303,85 +335,38 @@ export function WalletTab({
                 No priced Solana holdings found for this wallet.
               </Text>
             ) : (
-              walletData.holdings.slice(0, 12).map((h) => (
-                <Pressable
-                  key={`${h.address}-${h.symbol}`}
-                  style={styles.holdingRow}
-                  onPress={() => {
-                    if (h.address && h.address.length >= 32) onSelectToken(h.address)
-                  }}
-                >
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={styles.holdingSymbol}>{h.symbol}</Text>
-                        <View
-                          style={[
-                            styles.holdingBadge,
-                            {
-                              backgroundColor:
-                                h.riskTag === 'RWA'
-                                  ? theme.purpleBg
-                                  : h.riskTag === 'SAFE'
-                                    ? theme.emeraldBg
-                                    : h.riskTag === 'RISK'
-                                      ? theme.redBg
-                                      : theme.amberBg,
-                              borderColor:
-                                h.riskTag === 'RWA'
-                                  ? theme.purple
-                                  : h.riskTag === 'SAFE'
-                                    ? theme.emerald
-                                    : h.riskTag === 'RISK'
-                                      ? theme.red
-                                      : theme.amber,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 10,
-                              fontWeight: '800',
-                              color:
-                                h.riskTag === 'RWA'
-                                  ? theme.purpleText
-                                  : h.riskTag === 'SAFE'
-                                    ? theme.emerald
-                                    : h.riskTag === 'RISK'
-                                      ? theme.red
-                                      : theme.amber,
-                            }}
-                          >
-                            {h.riskTag === 'RWA'
-                              ? 'RWA STOCK'
-                              : h.riskTag === 'SAFE'
-                                ? 'VERIFIED'
-                                : h.riskTag === 'RISK'
-                                  ? 'HIGH RISK'
-                                  : 'LONG-TAIL'}
-                          </Text>
-                        </View>
-                      </View>
-                      <Text style={styles.muted}>{h.name}</Text>
-                    </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={styles.holdingVal}>
-                        ${h.valueUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                      </Text>
-                      {h.priceChange24hPct !== null ? (
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            fontWeight: '700',
-                            color: h.priceChange24hPct >= 0 ? theme.emerald : theme.red,
-                          }}
-                        >
-                          {h.priceChange24hPct >= 0 ? '+' : ''}
-                          {h.priceChange24hPct.toFixed(2)}%
-                        </Text>
-                      ) : null}
-                    </View>
-                </Pressable>
-              ))
+              walletData.holdings.slice(0, 12).map((h) => {
+                const tone =
+                  h.riskTag === 'RWA'
+                    ? ('purple' as const)
+                    : h.riskTag === 'SAFE'
+                      ? ('emerald' as const)
+                      : h.riskTag === 'RISK'
+                        ? ('red' as const)
+                        : ('amber' as const)
+                const badge =
+                  h.riskTag === 'RWA'
+                    ? 'RWA'
+                    : h.riskTag === 'SAFE'
+                      ? 'verified'
+                      : h.riskTag === 'RISK'
+                        ? 'high risk'
+                        : 'long-tail'
+                return (
+                  <TokenRow
+                    key={`${h.address}-${h.symbol}`}
+                    symbol={h.symbol}
+                    meta={h.name}
+                    price={`$${h.valueUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+                    changePct={h.priceChange24hPct}
+                    badge={badge}
+                    tone={tone}
+                    onPress={() => {
+                      if (h.address && h.address.length >= 32) onSelectToken(h.address)
+                    }}
+                  />
+                )
+              })
             )}
           </View>
 
@@ -482,8 +467,19 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 10,
   },
-  bigBalance: { color: theme.text, fontSize: 30, fontWeight: '800' },
+  bigBalance: { color: theme.text, fontSize: 30, fontWeight: '800', letterSpacing: -0.6, marginTop: 4 },
   pnlRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  pnlTile: {
+    flex: 1,
+    backgroundColor: theme.bgSoft,
+    borderWidth: 1,
+    borderColor: theme.borderSoft,
+    borderRadius: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+  },
+  pnlLabel: { color: theme.textDisabled, fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
+  pnlValue: { fontSize: 13, fontWeight: '800', marginTop: 4 },
   sectionTitle: { color: theme.text, fontSize: 15, fontWeight: '700' },
   holdingRow: {
     flexDirection: 'row',
