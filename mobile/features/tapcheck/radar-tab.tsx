@@ -10,6 +10,8 @@ import {
   View,
 } from 'react-native'
 import { theme } from '@/constants/theme'
+import { Pill } from '@/components/ui/pill'
+import { BellRing, Radar, Trash2 } from 'lucide-react-native'
 import {
   runRadarCheck,
   type RadarCheckResult,
@@ -104,46 +106,62 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
         />
       }
     >
-      <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.title}>Active Watchers ({rules.length}/{hasSgt ? '∞' : '5'})</Text>
-          <Text style={styles.muted}>
-            {hasSgt
-              ? 'Seeker Genesis Token Verified: Unlimited Watchers'
-              : 'Standard Tier: Up to 5 watchers (SGT unlocks unlimited)'}
+      <View style={styles.hero}>
+        <View style={styles.heroGlow} pointerEvents="none" />
+        <View style={styles.heroTop}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.heroKicker}>LIVE WATCHERS</Text>
+            <Text style={styles.heroTitle}>
+              {rules.length}
+              <Text style={styles.heroTitleMuted}> / {hasSgt ? '∞' : '5'}</Text>
+            </Text>
+          </View>
+          <Pill label={hasSgt ? 'SGT VERIFIED' : 'STANDARD'} tone={hasSgt ? 'emerald' : 'neutral'} />
+        </View>
+        <Text style={styles.heroSub}>
+          {hasSgt
+            ? 'Seeker Genesis Token verified — unlimited watchers'
+            : 'Standard tier · up to 5 watchers, SGT unlocks unlimited'}
+        </Text>
+
+        <View style={styles.statusRow}>
+          <View
+            style={[styles.statusDot, { backgroundColor: autoCheckOn ? theme.emerald : theme.amber }]}
+          />
+          <Text style={styles.statusText}>
+            {autoCheckOn
+              ? 'Auto-check aktif · tiap ±15 menit di background'
+              : 'Auto-check belum aktif · izin notifikasi belum diberikan'}
           </Text>
         </View>
-      </View>
 
-      <View style={styles.statusRow}>
-        <View style={[styles.statusDot, { backgroundColor: autoCheckOn ? theme.emerald : theme.amber }]} />
-        <Text style={styles.statusText}>
-          {autoCheckOn
-            ? 'Auto-check aktif · tiap ±15 menit di background'
-            : 'Auto-check belum aktif · izin notifikasi belum diberikan'}
-        </Text>
+        {!autoCheckOn ? (
+          <Pressable style={styles.enableBtn} onPress={() => void handleEnableAlerts()}>
+            <BellRing size={13} color={theme.emerald} strokeWidth={2.4} />
+            <Text style={styles.enableBtnText}>Aktifkan notifikasi radar</Text>
+          </Pressable>
+        ) : null}
       </View>
-
-      {!autoCheckOn ? (
-        <Pressable style={styles.enableBtn} onPress={() => void handleEnableAlerts()}>
-          <Text style={styles.enableBtnText}>Aktifkan notifikasi radar</Text>
-        </Pressable>
-      ) : null}
 
       <Pressable
-        style={[styles.scanBtn, rules.length === 0 && { opacity: 0.5 }]}
+        style={[styles.scanBtn, rules.length === 0 && { opacity: 0.45 }]}
         disabled={checking || rules.length === 0}
         onPress={() => void handleScanNow()}
+        accessibilityRole="button"
+        accessibilityLabel="Run live radar check now"
       >
         {checking ? (
-          <ActivityIndicator color="#06100C" />
+          <ActivityIndicator color={theme.inkOnAccent} />
         ) : (
-          <Text style={styles.scanBtnText}>Run Live Radar Check Now</Text>
+          <>
+            <Radar size={15} color={theme.inkOnAccent} strokeWidth={2.6} />
+            <Text style={styles.scanBtnText}>Run live check</Text>
+          </>
         )}
       </Pressable>
 
       {lastChecked ? (
-        <Text style={styles.muted}>Last checked: {new Date(lastChecked).toLocaleTimeString()}</Text>
+        <Text style={styles.muted}>Last checked {new Date(lastChecked).toLocaleTimeString()}</Text>
       ) : null}
 
       {error ? (
@@ -153,38 +171,80 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
       ) : null}
 
       {rules.length === 0 ? (
-        <View style={styles.card}>
+        <View style={styles.emptyCard}>
+          <View style={styles.emptyIcon}>
+            <Radar size={20} color={theme.emerald} strokeWidth={2.2} />
+          </View>
           <Text style={styles.emptyTitle}>No active watchers yet</Text>
-          <Text style={styles.muted}>
-            Inspect any token on the Check tab and tap &ldquo;Watch LP Alert&rdquo; or &ldquo;Alert &lt;= 0.5%&rdquo; to add it here.
+          <Text style={styles.emptyBody}>
+            Inspect any token on the Check tab, then tap “Watch LP alert” or “Alert ≤ 0.5% spread”
+            to arm a watcher here.
           </Text>
         </View>
       ) : (
         rules.map((rule) => {
           const check = results[rule.id]
           const triggered = check?.triggered ?? false
+          const label =
+            rule.type === 'LP_DROP_PCT'
+              ? 'LP drop'
+              : rule.type === 'RWA_SPREAD_BELOW'
+                ? 'RWA spread'
+                : rule.type === 'PRICE_BELOW'
+                  ? 'Dip'
+                  : rule.type === 'PRICE_ABOVE'
+                    ? 'Pump'
+                    : 'Rule'
+          // Price rules store an absolute target, so the number belongs in the
+          // status message, not the pill; percent rules read fine inline.
+          const pillText =
+            rule.type === 'LP_DROP_PCT'
+              ? `LP ${rule.threshold}%`
+              : rule.type === 'RWA_SPREAD_BELOW'
+                ? `spread ≤ ${rule.threshold}%`
+                : label
           return (
             <View
               key={rule.id}
               style={[
                 styles.card,
-                triggered && { borderColor: theme.amber, backgroundColor: theme.amberBg },
+                triggered && { borderColor: theme.amberBorder, backgroundColor: theme.amberBg },
               ]}
             >
               <View style={styles.ruleTop}>
-                <Text style={styles.symbol}>{rule.symbol}</Text>
-                <Pressable onPress={() => void onRemoveRule(rule.id)}>
-                  <Text style={styles.removeText}>Remove</Text>
+                <View style={styles.ruleLeft}>
+                  <Text style={styles.symbol}>{rule.symbol}</Text>
+                  <Pill label={pillText} tone={triggered ? 'amber' : 'neutral'} />
+                </View>
+                <Pressable
+                  onPress={() => void onRemoveRule(rule.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${rule.symbol} watcher`}
+                  style={styles.removeBtn}
+                >
+                  <Trash2 size={13} color={theme.textDisabled} strokeWidth={2.4} />
                 </Pressable>
               </View>
-              <Text style={styles.muted}>
-                Rule: {rule.type.replace(/_/g, ' ')} ({rule.threshold})
-              </Text>
               {check ? (
-                <Text style={{ color: triggered ? theme.amber : theme.emerald, fontWeight: '700', fontSize: 13 }}>
-                  {check.message}
-                </Text>
-              ) : null}
+                <View style={styles.ruleStatusRow}>
+                  <View
+                    style={[
+                      styles.statusDot,
+                      { backgroundColor: triggered ? theme.amber : theme.emerald },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.ruleStatus,
+                      { color: triggered ? theme.amber : theme.emerald },
+                    ]}
+                  >
+                    {check.message}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.ruleIdle}>Waiting for first check</Text>
+              )}
             </View>
           )
         })
@@ -219,14 +279,57 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
 
 const styles = StyleSheet.create({
   scroll: { padding: 16, gap: 12, paddingBottom: 32 },
+  hero: {
+    backgroundColor: theme.surface,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 16,
+    overflow: 'hidden',
+  },
+  heroGlow: {
+    position: 'absolute',
+    top: -80,
+    left: -40,
+    width: 190,
+    height: 190,
+    borderRadius: 95,
+    backgroundColor: 'rgba(61,220,151,0.10)',
+  },
+  heroTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
+  heroKicker: { color: theme.emerald, fontSize: 9.5, fontWeight: '800', letterSpacing: 1.4 },
+  heroTitle: {
+    color: theme.text,
+    fontSize: 34,
+    fontWeight: '900',
+    letterSpacing: -1.2,
+    marginTop: 2,
+  },
+  heroTitleMuted: { color: theme.textDisabled, fontSize: 16, fontWeight: '800' },
+  heroSub: { color: theme.textMuted, fontSize: 11.5, marginTop: 2, lineHeight: 16 },
+  ruleLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  removeBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.bgSoft,
+  },
+  ruleStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  ruleStatus: { fontSize: 12, fontWeight: '700', flex: 1 },
+  ruleIdle: { color: theme.textDisabled, fontSize: 11.5, fontWeight: '600' },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { color: theme.text, fontSize: 18, fontWeight: '800' },
   muted: { color: theme.textMuted, fontSize: 12 },
   scanBtn: {
+    flexDirection: 'row',
+    gap: 7,
     backgroundColor: theme.emerald,
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   scanBtnText: { color: '#06100C', fontWeight: '800', fontSize: 14 },
   card: {
@@ -237,7 +340,32 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 6,
   },
-  emptyTitle: { color: theme.text, fontSize: 15, fontWeight: '700' },
+  emptyTitle: { color: theme.text, fontSize: 15, fontWeight: '800' },
+  emptyCard: {
+    backgroundColor: theme.surface,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 18,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.emeraldBg,
+    borderWidth: 1,
+    borderColor: theme.emeraldBorder,
+  },
+  emptyBody: {
+    color: theme.textMuted,
+    fontSize: 11.5,
+    lineHeight: 17,
+    textAlign: 'center',
+  },
   ruleTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   symbol: { color: theme.text, fontSize: 16, fontWeight: '800' },
   removeText: { color: theme.red, fontSize: 12, fontWeight: '700' },
