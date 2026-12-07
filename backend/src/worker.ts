@@ -5,6 +5,7 @@ import { analyzeMemecoinIntel } from './bundleAnalyzer.js';
 import { CoinGeckoClient } from './coingecko.js';
 import { BASE58_REGEX, parseSolanaInput } from './parser.js';
 import { classifyHolding, NATIVE_SOL_ADDRESS } from './holdings.js';
+import { selectSearchPool } from './search.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
 import {
   SKR_TOKEN_MINT,
@@ -528,7 +529,7 @@ app.get('/api/inspect', async (c) => {
     const searchPools = Array.isArray(searchRes.data?.data)
       ? (searchRes.data.data as Array<Record<string, unknown>>)
       : [];
-    const bestPool = selectDeepestPool(searchPools.slice(0, 8));
+    const bestPool = selectSearchPool(searchPools.slice(0, 20), parsed.value);
     const baseMint = stripSolanaPrefix(
       asRecord(asRecord(asRecord(bestPool?.relationships)?.base_token)?.data)?.id
     );
