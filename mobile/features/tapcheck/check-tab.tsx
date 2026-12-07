@@ -15,6 +15,11 @@ import {
   View,
 } from 'react-native'
 import { SparklineChart } from '@/components/sparkline-chart'
+import { Segmented } from '@/components/ui/segmented'
+import { ScoreRing } from '@/components/ui/score-ring'
+import { Skeleton, SkeletonRow } from '@/components/ui/skeleton'
+import { StatTile } from '@/components/ui/stat-tile'
+import { TokenRow } from '@/components/ui/token-row'
 import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { theme } from '@/constants/theme'
 import { useNetwork } from '@/features/network/use-network'
@@ -411,6 +416,15 @@ export function CheckTab({
           ? theme.purpleBg
           : theme.emeraldBg
 
+  const verdictTone =
+    result?.assessment.verdict === 'HIGH_RISK'
+      ? ('red' as const)
+      : result?.assessment.verdict === 'MODERATE_RISK'
+        ? ('amber' as const)
+        : result?.assessment.verdict === 'ISSUER_MANAGED'
+          ? ('purple' as const)
+          : ('emerald' as const)
+
   const spreadGaugePct =
     result?.rwa?.spreadPct !== null && result?.rwa?.spreadPct !== undefined
       ? Math.max(8, Math.min(92, Math.round(((result.rwa.spreadPct + 3) / 7) * 100)))
@@ -498,9 +512,13 @@ export function CheckTab({
       ) : null}
 
       {loading ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator color={theme.emerald} size="large" />
-          <Text style={styles.muted}>Fetching CoinGecko Onchain, Bundle & RWA data...</Text>
+        <View style={styles.card}>
+          <Text style={styles.muted}>Fetching CoinGecko onchain, bundle &amp; RWA data…</Text>
+          <View style={{ marginTop: 12 }}>
+            <SkeletonRow />
+            <SkeletonRow />
+            <SkeletonRow />
+          </View>
         </View>
       ) : null}
 
@@ -602,15 +620,18 @@ export function CheckTab({
             </Pressable>
           </View>
 
-          <View style={[styles.verdictBanner, { backgroundColor: verdictBg }]}>
-            <Text style={[styles.verdictLabel, { color: verdictColor }]}>
-              {result.assessment.verdict.replace('_', ' ')} • {result.assessment.score}/100
-            </Text>
-            <Text style={styles.verdictSub}>
-              {result.assessment.mode === 'RWA_FAIR_PRICE'
-                ? 'Issuer Authority (Standard RWA) • TapCheck Model'
-                : 'Long-Tail Safety & Bundle Model • TapCheck'}
-            </Text>
+          <View style={[styles.verdictBanner, { backgroundColor: verdictBg, borderColor: verdictColor }]}>
+            <ScoreRing value={result.assessment.score} tone={verdictTone} size={44} thickness={3.5} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.verdictLabel, { color: verdictColor }]}>
+                {result.assessment.verdict.replace('_', ' ')}
+              </Text>
+              <Text style={styles.verdictSub}>
+                {result.assessment.mode === 'RWA_FAIR_PRICE'
+                  ? 'Issuer authority · fair-price model · TapCheck'
+                  : 'Long-tail safety & bundle model · TapCheck'}
+              </Text>
+            </View>
           </View>
 
           {result.rwa ? (
@@ -1046,48 +1067,16 @@ export function CheckTab({
             </Pressable>
           </View>
 
-          <View style={styles.categoryTabsRow}>
-            {(
-              [
-                {
-                  key: 'memes',
-                  label: `Memes (${catItems.memes.length})`,
-                  tone: 'amber',
-                },
-                {
-                  key: 'rwa',
-                  label: `Stocks & RWA (${catItems.rwa.length})`,
-                  tone: 'purple',
-                },
-                {
-                  key: 'vetted',
-                  label: `Bluechips (${catItems.vetted.length})`,
-                  tone: 'emerald',
-                },
-              ] as const
-            ).map((cat) => {
-              const active = activeCategory === cat.key
-              const c = toneColors(cat.tone)
-              return (
-                <Pressable
-                  key={cat.key}
-                  style={[
-                    styles.categoryTabBtn,
-                    active && { backgroundColor: c.bg, borderColor: c.border },
-                  ]}
-                  onPress={() => setActiveCategory(cat.key)}
-                >
-                  <Text
-                    style={[
-                      styles.categoryTabText,
-                      active && { color: c.fg, fontWeight: '800' },
-                    ]}
-                  >
-                    {cat.label}
-                  </Text>
-                </Pressable>
-              )
-            })}
+          <View style={{ marginTop: 10 }}>
+            <Segmented
+              items={[
+                { key: 'memes' as const, label: 'Memes' },
+                { key: 'rwa' as const, label: 'Stocks & RWA' },
+                { key: 'vetted' as const, label: 'Bluechips' },
+              ]}
+              value={activeCategory}
+              onChange={setActiveCategory}
+            />
           </View>
 
           <Text style={styles.categoryDesc}>
@@ -1099,7 +1088,15 @@ export function CheckTab({
           </Text>
 
           {activeCategoryItems.length === 0 ? (
-            <Text style={styles.muted}>Loading Top 10 live category feed from CoinGecko...</Text>
+            <View>
+              <Text style={styles.muted}>Loading top 10 live category feed from CoinGecko…</Text>
+              <View style={{ marginTop: 10 }}>
+                <SkeletonRow />
+                <SkeletonRow />
+                <SkeletonRow />
+                <SkeletonRow />
+              </View>
+            </View>
           ) : (
             <>
               {activeCategoryItems.map((item, idx) => {
@@ -1116,37 +1113,16 @@ export function CheckTab({
                       ? 'MEME'
                       : 'VETTED'
                 return (
-                  <Pressable
+                  <TokenRow
                     key={`${item.query}-${idx}`}
-                    style={styles.featuredRow}
+                    symbol={item.symbol}
+                    meta={`${item.name}${item.liquidityOrVolumeUsd !== null ? ` · LP ${formatUsd(item.liquidityOrVolumeUsd)}` : ''}`}
+                    price={formatUsd(item.priceUsd)}
+                    changePct={item.change24hPct}
+                    badge={itemTagLabel}
+                    tone={itemTone}
                     onPress={() => void runInspect(item.query)}
-                  >
-                    <Text style={styles.rankNum}>{idx + 1}</Text>
-                    <TokenAvatar symbol={item.symbol} tone={itemTone} />
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <View style={styles.badgeWrapRow}>
-                        <Text style={styles.featuredSymbol}>{item.symbol}</Text>
-                        <TagPill label={itemTagLabel} tone={itemTone} />
-                      </View>
-                      <Text style={styles.muted} numberOfLines={1}>
-                        {item.name}
-                        {item.liquidityOrVolumeUsd !== null
-                          ? ` • LP ${formatUsd(item.liquidityOrVolumeUsd)}`
-                          : ''}
-                      </Text>
-                    </View>
-                    <View style={{ alignItems: 'flex-end', gap: 3 }}>
-                      <Text style={styles.metricVal}>{formatUsd(item.priceUsd)}</Text>
-                      {item.change24hPct !== null ? (
-                        <TagPill
-                          label={`${item.change24hPct >= 0 ? '+' : ''}${item.change24hPct.toFixed(2)}%`}
-                          tone={item.change24hPct >= 0 ? 'emerald' : 'red'}
-                        />
-                      ) : (
-                        <Text style={styles.inspectLink}>Inspect →</Text>
-                      )}
-                    </View>
-                  </Pressable>
+                  />
                 )
               })}
 
@@ -1185,20 +1161,8 @@ function MetricCell({
   value: string
   tone: 'good' | 'warn' | 'bad' | 'neutral'
 }) {
-  const color =
-    tone === 'bad'
-      ? theme.red
-      : tone === 'warn'
-        ? theme.amber
-        : tone === 'good'
-          ? theme.emerald
-          : theme.text
-  return (
-    <View style={styles.metricCell}>
-      <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={[styles.metricVal, { color }]}>{value}</Text>
-    </View>
-  )
+  const mappedTone = tone === 'bad' ? 'red' : tone === 'warn' ? 'amber' : tone === 'good' ? 'emerald' : 'neutral'
+  return <StatTile label={label} value={value} tone={mappedTone} />
 }
 
 const styles = StyleSheet.create({
@@ -1312,9 +1276,16 @@ const styles = StyleSheet.create({
   utilityBtnText: { color: theme.text, fontSize: 11, fontWeight: '700' },
   muted: { color: theme.textMuted, fontSize: 12 },
   bodyText: { color: theme.text, fontSize: 13 },
-  verdictBanner: { borderRadius: 12, padding: 12, alignItems: 'center', gap: 2 },
-  verdictLabel: { fontSize: 16, fontWeight: '800', letterSpacing: 0.4 },
-  verdictSub: { color: theme.textMuted, fontSize: 11 },
+  verdictBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  verdictLabel: { fontSize: 15, fontWeight: '800', letterSpacing: 0.2 },
+  verdictSub: { color: theme.textMuted, fontSize: 11, marginTop: 3, lineHeight: 15 },
   rwaBox: {
     backgroundColor: theme.surfaceElevated,
     borderRadius: 12,

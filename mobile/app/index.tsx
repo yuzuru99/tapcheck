@@ -1,8 +1,10 @@
 import * as Linking from 'expo-linking'
+import { RefreshCw, ShieldCheck, Wallet as WalletIcon, Radar as RadarIcon } from 'lucide-react-native'
 import React, { useCallback, useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { theme } from '@/constants/theme'
+import { IconButton } from '@/components/ui/icon-button'
 import { CheckTab } from '@/features/tapcheck/check-tab'
 import { RadarTab } from '@/features/tapcheck/radar-tab'
 import { WalletTab } from '@/features/tapcheck/wallet-tab'
@@ -80,20 +82,26 @@ export default function HomeScreen() {
   )
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.screen} edges={['top']}>
       <View style={styles.header}>
-        <Pressable onPress={goHome} hitSlop={8}>
+        <Pressable onPress={goHome} hitSlop={8} accessibilityRole="button" accessibilityLabel="TapCheck home">
           <Text style={styles.brand}>
             <Text style={{ color: theme.emerald }}>Tap</Text>Check
           </Text>
         </Pressable>
 
         <View style={styles.headerActions}>
-          <Pressable style={styles.headerBtn} onPress={goHome}>
-            <Text style={styles.headerBtnText}>Home</Text>
-          </Pressable>
-          <Pressable style={[styles.headerBtn, styles.refreshBtn]} onPress={triggerRefresh}>
-            <Text style={[styles.headerBtnText, { color: theme.emerald }]}>↻ Refresh</Text>
+          <View style={styles.netPill}>
+            <View style={styles.netDot} />
+            <Text style={styles.netText}>DEVNET</Text>
+          </View>
+          <Pressable
+            style={styles.headerBtn}
+            onPress={triggerRefresh}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh data"
+          >
+            <RefreshCw size={15} color={theme.textMuted} strokeWidth={2.2} />
           </Pressable>
         </View>
       </View>
@@ -135,18 +143,27 @@ export default function HomeScreen() {
       </View>
 
       <View style={styles.tabBar}>
-        {(['check', 'wallet', 'radar'] as const).map((key) => {
+        {(
+          [
+            { key: 'check', label: 'Check', Icon: ShieldCheck },
+            { key: 'wallet', label: 'Wallet', Icon: WalletIcon },
+            { key: 'radar', label: 'Radar', Icon: RadarIcon },
+          ] as const
+        ).map(({ key, label, Icon }) => {
           const active = tab === key
-          const label =
-            key === 'check'
-              ? 'Home / Check'
-              : key === 'wallet'
-                ? 'Wallet'
-                : `Radar (${rules.length})`
           return (
-            <Pressable
+            <IconButton
               key={key}
-              style={[styles.tabBtn, active && styles.tabBtnActive]}
+              label={key === 'radar' && rules.length > 0 ? `${label} ${rules.length}` : label}
+              active={active}
+              accessibilityLabel={`${label} tab`}
+              icon={
+                <Icon
+                  size={19}
+                  color={active ? theme.emerald : theme.textDisabled}
+                  strokeWidth={2.2}
+                />
+              }
               onPress={() => {
                 if (key === 'check' && tab === 'check') {
                   goHome()
@@ -154,9 +171,7 @@ export default function HomeScreen() {
                   setTab(key)
                 }
               }}
-            >
-              <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
-            </Pressable>
+            />
           )
         })}
       </View>
@@ -177,38 +192,40 @@ const styles = StyleSheet.create({
   },
   brand: { color: theme.text, fontSize: 20, fontWeight: '900', letterSpacing: 0.3 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  netPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: theme.emeraldBg,
+    borderWidth: 1,
+    borderColor: theme.emeraldBorder,
+  },
+  netDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.emerald },
+  netText: { color: theme.emerald, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.6 },
   headerBtn: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: theme.surface,
     borderColor: theme.border,
     borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-  },
-  refreshBtn: {
-    borderColor: theme.emerald,
-    backgroundColor: theme.emeraldBg,
+    borderRadius: 10,
   },
   headerBtnText: { color: theme.text, fontSize: 12, fontWeight: '700' },
   content: { flex: 1 },
   tabBar: {
     flexDirection: 'row',
+    alignItems: 'center',
     borderTopWidth: 1,
     borderTopColor: theme.border,
-    backgroundColor: theme.surface,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    gap: 8,
+    backgroundColor: theme.bgSoft,
+    paddingHorizontal: 8,
+    paddingTop: 4,
+    paddingBottom: 2,
+    gap: 2,
   },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  tabBtnActive: {
-    backgroundColor: theme.emeraldBg,
-  },
-  tabText: { color: theme.textMuted, fontSize: 13, fontWeight: '700' },
-  tabTextActive: { color: theme.emerald },
 })
