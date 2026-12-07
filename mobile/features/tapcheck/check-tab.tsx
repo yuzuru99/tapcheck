@@ -15,7 +15,14 @@ import {
   View,
 } from 'react-native'
 import { SparklineChart } from '@/components/sparkline-chart'
-import { ArrowRight, ChevronLeft, ClipboardPaste, RefreshCw, Search } from 'lucide-react-native'
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardPaste,
+  RefreshCw,
+  Search,
+} from 'lucide-react-native'
 import { Segmented } from '@/components/ui/segmented'
 import { ScoreRing } from '@/components/ui/score-ring'
 import { Skeleton, SkeletonRow } from '@/components/ui/skeleton'
@@ -54,12 +61,66 @@ interface CheckTabProps {
 
 type CategoryKey = 'memes' | 'rwa' | 'vetted'
 
-const PRESETS: Array<{ tag: string; tone: BadgeTone; label: string; value: string }> = [
-  { tag: 'MEME', tone: 'amber', label: 'BONK', value: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
-  { tag: 'RWA', tone: 'purple', label: 'NVDAx', value: 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh' },
-  { tag: 'RWA', tone: 'purple', label: 'TSLAx', value: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB' },
-  { tag: 'SEEKER', tone: 'emerald', label: 'SKR', value: 'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3' },
+const PRESETS: Array<{
+  tag: string
+  tone: BadgeTone
+  label: string
+  value: string
+  hint: string
+}> = [
+  {
+    tag: 'MEME',
+    tone: 'amber',
+    label: 'BONK',
+    value: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+    hint: 'long-tail · pump.fun',
+  },
+  {
+    tag: 'RWA',
+    tone: 'purple',
+    label: 'NVDAx',
+    value: 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh',
+    hint: 'tokenised equity',
+  },
+  {
+    tag: 'RWA',
+    tone: 'purple',
+    label: 'TSLAx',
+    value: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB',
+    hint: 'tokenised equity',
+  },
+  {
+    tag: 'SEEKER',
+    tone: 'emerald',
+    label: 'SKR',
+    value: 'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3',
+    hint: 'genesis token',
+  },
 ]
+
+function relativeTime(iso: string): string {
+  const ms = Date.now() - Date.parse(iso)
+  if (!Number.isFinite(ms) || ms < 0) return 'just now'
+  const mins = Math.floor(ms / 60_000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
+}
+
+function verdictLabel(verdict: RecentCheckedToken['verdict']): string {
+  switch (verdict) {
+    case 'HIGH_RISK':
+      return 'high risk'
+    case 'MODERATE_RISK':
+      return 'moderate'
+    case 'ISSUER_MANAGED':
+      return 'issuer managed'
+    default:
+      return 'verified safe'
+  }
+}
 
 function formatUsd(val: number | null): string {
   if (val === null || !Number.isFinite(val)) return 'N/A'
@@ -490,24 +551,35 @@ export function CheckTab({
       ) : null}
 
       {!result ? (
-        <View style={styles.presetRow}>
+        <View style={styles.quickGrid}>
           {PRESETS.map((p) => (
             <Pressable
               key={p.value}
-              style={styles.presetChip}
+              style={({ pressed }) => [styles.quickCard, pressed && { opacity: 0.85 }]}
               onPress={() => void runInspect(p.value)}
+              accessibilityRole="button"
+              accessibilityLabel={`Quick check ${p.label}`}
             >
-              <TagPill label={p.tag} tone={p.tone} />
-              <Text style={styles.presetText}>{p.label}</Text>
+              <View style={styles.quickTop}>
+                <TagPill label={p.tag} tone={p.tone} />
+                <ChevronRight size={13} color={theme.textDisabled} strokeWidth={2.4} />
+              </View>
+              <Text style={styles.quickSymbol}>{p.label}</Text>
+              <Text style={styles.quickHint} numberOfLines={1}>
+                {p.hint}
+              </Text>
             </Pressable>
           ))}
         </View>
       ) : null}
 
       {recentChecked.length > 0 && !result ? (
-        <View style={styles.recentWrap}>
-          <Text style={styles.recentLabel}>Recent:</Text>
-          {recentChecked.map((rc) => {
+        <View style={styles.recentCard}>
+          <View style={styles.recentHead}>
+            <Text style={styles.recentTitle}>RECENT CHECKS</Text>
+            <Text style={styles.recentCount}>{recentChecked.length}</Text>
+          </View>
+          {recentChecked.slice(0, 4).map((rc, index) => {
             const rcTone: BadgeTone =
               rc.verdict === 'HIGH_RISK'
                 ? 'red'
@@ -516,14 +588,36 @@ export function CheckTab({
                   : rc.verdict === 'ISSUER_MANAGED'
                     ? 'purple'
                     : 'emerald'
+            const rcColors = toneColors(rcTone)
             return (
               <Pressable
                 key={rc.address}
-                style={styles.recentChip}
+                style={({ pressed }) => [
+                  styles.recentRow,
+                  index > 0 && styles.recentRowBorder,
+                  pressed && { opacity: 0.8 },
+                ]}
                 onPress={() => void runInspect(rc.address)}
+                accessibilityRole="button"
+                accessibilityLabel={`Re-check ${rc.symbol}, score ${rc.score}`}
               >
-                <Text style={styles.recentText}>{rc.symbol}</Text>
-                <TagPill label={`${rc.score}`} tone={rcTone} />
+                <View
+                  style={[
+                    styles.scoreBox,
+                    { backgroundColor: rcColors.bg, borderColor: rcColors.border },
+                  ]}
+                >
+                  <Text style={[styles.scoreNum, { color: rcColors.fg }]}>{rc.score}</Text>
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.recentSymbol} numberOfLines={1}>
+                    {rc.symbol}
+                  </Text>
+                  <Text style={styles.recentSub} numberOfLines={1}>
+                    {verdictLabel(rc.verdict)} · {relativeTime(rc.checkedAt)}
+                  </Text>
+                </View>
+                <ChevronRight size={13} color={theme.textDisabled} strokeWidth={2.4} />
               </Pressable>
             )
           })}
@@ -1280,33 +1374,56 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   clipboardText: { color: theme.emerald, fontSize: 12, fontWeight: '600', textAlign: 'center' },
-  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  presetChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  quickCard: {
+    flexBasis: '47%',
+    flexGrow: 1,
     backgroundColor: theme.surface,
     borderColor: theme.border,
     borderWidth: 1,
-    borderRadius: 999,
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-  },
-  presetText: { color: theme.text, fontSize: 12, fontWeight: '700' },
-  recentWrap: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
-  recentLabel: { color: theme.textMuted, fontSize: 11, fontWeight: '700' },
-  recentChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    borderRadius: 16,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
     gap: 5,
-    backgroundColor: theme.surfaceElevated,
+  },
+  quickTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  quickSymbol: { color: theme.text, fontSize: 15, fontWeight: '800', letterSpacing: -0.2 },
+  quickHint: { color: theme.textDisabled, fontSize: 10, fontWeight: '600' },
+  recentCard: {
+    backgroundColor: theme.surface,
     borderColor: theme.border,
     borderWidth: 1,
-    borderRadius: 999,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 4,
   },
-  recentText: { color: theme.text, fontSize: 11, fontWeight: '700' },
+  recentHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 6,
+  },
+  recentTitle: { color: theme.textDisabled, fontSize: 9.5, fontWeight: '800', letterSpacing: 1.2 },
+  recentCount: { color: theme.textMuted, fontSize: 10.5, fontWeight: '800' },
+  recentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 9,
+  },
+  recentRowBorder: { borderTopWidth: 1, borderTopColor: theme.borderSoft },
+  scoreBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scoreNum: { fontSize: 13, fontWeight: '900' },
+  recentSymbol: { color: theme.text, fontSize: 13, fontWeight: '800' },
+  recentSub: { color: theme.textMuted, fontSize: 10.5, marginTop: 1 },
   tagPill: {
     borderRadius: 999,
     borderWidth: 1,
