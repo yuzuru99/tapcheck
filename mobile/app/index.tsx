@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { theme } from '@/constants/theme'
 import { IconButton } from '@/components/ui/icon-button'
+import { useNetwork } from '@/features/network/use-network'
 import { CheckTab } from '@/features/tapcheck/check-tab'
 import { RadarTab } from '@/features/tapcheck/radar-tab'
 import { WalletTab } from '@/features/tapcheck/wallet-tab'
@@ -26,6 +27,16 @@ export default function HomeScreen() {
   const [refreshNonce, setRefreshNonce] = useState(0)
   const [rules, setRules] = useState<RadarRule[]>([])
   const [hasSgt, setHasSgt] = useState(false)
+
+  // Network chip in the header is live: it reads the app's selected cluster and
+  // tapping it switches Devnet <-> Mainnet (same switch the MWA connect uses).
+  const { chain, networks, selectedNetwork, setSelectedNetwork } = useNetwork()
+  const isMainnet = chain === 'solana:mainnet'
+  const networkLabel = isMainnet ? 'MAINNET' : 'DEVNET'
+  const toggleNetwork = useCallback(() => {
+    const next = networks.find((n) => n.id !== selectedNetwork.id)
+    if (next) setSelectedNetwork(next)
+  }, [networks, selectedNetwork.id, setSelectedNetwork])
 
   useEffect(() => {
     void loadRadarRules().then(setRules)
@@ -91,10 +102,17 @@ export default function HomeScreen() {
         </Pressable>
 
         <View style={styles.headerActions}>
-          <View style={styles.netPill}>
-            <View style={styles.netDot} />
-            <Text style={styles.netText}>DEVNET</Text>
-          </View>
+          <Pressable
+            style={[styles.netPill, isMainnet ? styles.netPillMain : styles.netPillDev]}
+            onPress={toggleNetwork}
+            accessibilityRole="button"
+            accessibilityLabel={`Network ${networkLabel}, tap to switch`}
+          >
+            <View style={[styles.netDot, { backgroundColor: isMainnet ? theme.emerald : theme.amber }]} />
+            <Text style={[styles.netText, { color: isMainnet ? theme.emerald : theme.amber }]}>
+              {networkLabel}
+            </Text>
+          </Pressable>
           <Pressable
             style={styles.headerBtn}
             onPress={triggerRefresh}
@@ -199,11 +217,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: theme.emeraldBg,
     borderWidth: 1,
-    borderColor: theme.emeraldBorder,
   },
-  netDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.emerald },
+  netPillMain: { backgroundColor: theme.emeraldBg, borderColor: theme.emeraldBorder },
+  netPillDev: { backgroundColor: theme.amberBg, borderColor: theme.amberBorder },
+  netDot: { width: 6, height: 6, borderRadius: 3 },
   netText: { color: theme.emerald, fontSize: 9.5, fontWeight: '800', letterSpacing: 0.6 },
   headerBtn: {
     width: 34,
