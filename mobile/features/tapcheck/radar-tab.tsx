@@ -15,6 +15,14 @@ import {
   type RadarCheckResult,
   type RadarRule,
 } from '@/services/tapcheck-api'
+import {
+  clearAlertLog,
+  ensureRadarNotificationPermission,
+  loadAlertLog,
+  notifyRadarTriggers,
+  type RadarAlertLogEntry,
+} from '@/services/radar-notifications'
+import { registerRadarBackgroundTask } from '@/services/radar-task'
 
 interface RadarTabProps {
   rules: RadarRule[]
@@ -28,6 +36,8 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
   const [error, setError] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, RadarCheckResult>>({})
   const [lastChecked, setLastChecked] = useState<string | null>(null)
+  const [alertLog, setAlertLog] = useState<RadarAlertLogEntry[]>([])
+  const [autoCheckOn, setAutoCheckOn] = useState(false)
 
   const handleScanNow = useCallback(async () => {
     if (rules.length === 0) return
@@ -45,6 +55,10 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
       setLastChecked(res.checkedAt)
       if (anyTriggered) {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
+        // Fire a local notification + append to the on-device alert log
+        // (30-minute cooldown per rule, so a stuck rule can't spam the user).
+        await notifyRadarTriggers(res.results)
+        setAlertLog(await loadAlertLog())
       } else {
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
       }
@@ -60,6 +74,24 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
       void handleScanNow()
     }
   }, [handleScanNow, refreshNonce, rules.length])
+
+  useEffect(() => {
+    void (async () => {
+      setAlertLog(await loadAlertLog())
+      setAutoCheckOn(await registerRadarBackgroundTask())
+    })()
+  }, [])
+
+  const handleEnableAlerts = useCallback(async () => {
+    const granted = await ensureRadarNotificationPermission()
+    if (granted) await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+    setAutoCheckOn(await registerRadarBackgroundTask())
+  }, [])
+
+  const handleClearLog = useCallback(async () => {
+    await clearAlertLog()
+    setAlertLog([])
+  }, [])
 
   return (
     <ScrollView
@@ -82,6 +114,21 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
           </Text>
         </View>
       </View>
+
+      <View style={styles.statusRow}>
+        <View style={[styles.statusDot, { backgroundColor: autoCheckOn ? theme.emerald : theme.amber }]} />
+        <Text style={styles.statusText}>
+          {autoCheckOn
+            ? 'Auto-check aktif · tiap ±15 menit di background'
+            : 'Auto-check belum aktif · izin notifikasi belum diberikan'}
+        </Text>
+      </View>
+
+      {!autoCheckOn ? (
+        <Pressable style={styles.enableBtn} onPress={() => void handleEnableAlerts()}>
+          <Text style={styles.enableBtnText}>Aktifkan notifikasi radar</Text>
+        </Pressable>
+      ) : null}
 
       <Pressable
         style={[styles.scanBtn, rules.length === 0 && { opacity: 0.5 }]}
@@ -143,6 +190,28 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
         })
       )}
 
+      {alertLog.length > 0 ? (
+        <View style={styles.card}>
+          <View style={styles.ruleTop}>
+            <Text style={styles.emptyTitle}>Alert log ({alertLog.length})</Text>
+            <Pressable onPress={() => void handleClearLog()}>
+              <Text style={styles.removeText}>Clear</Text>
+            </Pressable>
+          </View>
+          {alertLog.slice(0, 6).map((entry) => (
+            <View key={`${entry.ruleId}-${entry.firedAt}`} style={styles.logRow}>
+              <Text style={styles.logSymbol}>{entry.symbol}</Text>
+              <Text style={styles.logMsg} numberOfLines={2}>
+                {entry.message}
+              </Text>
+              <Text style={styles.logTime}>
+                {new Date(entry.firedAt).toLocaleTimeString()}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
       <Text style={styles.attribution}>Data powered by CoinGecko API</Text>
     </ScrollView>
   )
@@ -172,5 +241,21 @@ const styles = StyleSheet.create({
   ruleTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   symbol: { color: theme.text, fontSize: 16, fontWeight: '800' },
   removeText: { color: theme.red, fontSize: 12, fontWeight: '700' },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 2 },
+  statusDot: { width: 7, height: 7, borderRadius: 4 },
+  statusText: { color: theme.textMuted, fontSize: 11.5, fontWeight: '600', flex: 1 },
+  enableBtn: {
+    backgroundColor: theme.surfaceElevated,
+    borderColor: theme.emerald,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  enableBtnText: { color: theme.emerald, fontWeight: '800', fontSize: 12.5 },
+  logRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 7 },
+  logSymbol: { color: theme.text, fontSize: 12, fontWeight: '800', width: 64 },
+  logMsg: { color: theme.textMuted, fontSize: 11, flex: 1, lineHeight: 15 },
+  logTime: { color: theme.textMuted, fontSize: 10, fontWeight: '600' },
   attribution: { color: theme.textMuted, fontSize: 11, textAlign: 'center', fontWeight: '600' },
 })

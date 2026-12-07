@@ -11,6 +11,8 @@ import {
   type RadarRule,
 } from '@/services/tapcheck-api'
 import { loadRadarRules, saveRadarRules } from '@/services/watchlist-store'
+import { ensureRadarNotificationPermission } from '@/services/radar-notifications'
+import { registerRadarBackgroundTask } from '@/services/radar-task'
 
 type TabKey = 'check' | 'wallet' | 'radar'
 
@@ -25,6 +27,8 @@ export default function HomeScreen() {
 
   useEffect(() => {
     void loadRadarRules().then(setRules)
+    // Keep the 15-minute OS check alive while the user has watch rules.
+    void registerRadarBackgroundTask()
   }, [])
 
   // Handle Android deep-link / incoming URL with a Solana token address
@@ -59,6 +63,9 @@ export default function HomeScreen() {
       const next = [rule, ...rules.filter((r) => r.id !== rule.id)].slice(0, limit)
       setRules(next)
       await saveRadarRules(next)
+      // Ask for notification permission the first time a rule is armed, so the
+      // background check can actually reach the user.
+      void ensureRadarNotificationPermission()
     },
     [hasSgt, rules],
   )
