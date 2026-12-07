@@ -14,13 +14,36 @@ import {
 } from 'react-native'
 import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { AppConfig } from '@/constants/app-config'
-import { theme } from '@/constants/theme'
+import { theme, type Tone } from '@/constants/theme'
 import { TokenRow } from '@/components/ui/token-row'
 import { Pill } from '@/components/ui/pill'
 import { SkeletonRow } from '@/components/ui/skeleton'
 import { LogOut, PenLine, UserSearch, Wallet as WalletIcon } from 'lucide-react-native'
 import { useNetwork } from '@/features/network/use-network'
 import { fetchWalletSentinel, type WalletResponse } from '@/services/tapcheck-api'
+
+type HoldingTag = WalletResponse['holdings'][number]['riskTag']
+
+/**
+ * Holding badge per risk tag coming from the backend classifier
+ * (SAFE / RWA / MEME / TRACKED / WATCH, plus the legacy RISK).
+ */
+function holdingTagStyle(tag: HoldingTag): { tone: Tone; badge: string } {
+  switch (tag) {
+    case 'RWA':
+      return { tone: 'purple', badge: 'RWA' }
+    case 'SAFE':
+      return { tone: 'emerald', badge: 'verified' }
+    case 'MEME':
+      return { tone: 'amber', badge: 'meme' }
+    case 'TRACKED':
+      return { tone: 'blue', badge: 'indexed' }
+    case 'RISK':
+      return { tone: 'red', badge: 'high risk' }
+    default:
+      return { tone: 'neutral', badge: 'long-tail' }
+  }
+}
 
 interface WalletTabProps {
   inspectedWallet: string | null
@@ -359,22 +382,7 @@ export function WalletTab({
               </Text>
             ) : (
               walletData.holdings.slice(0, 12).map((h) => {
-                const tone =
-                  h.riskTag === 'RWA'
-                    ? ('purple' as const)
-                    : h.riskTag === 'SAFE'
-                      ? ('emerald' as const)
-                      : h.riskTag === 'RISK'
-                        ? ('red' as const)
-                        : ('amber' as const)
-                const badge =
-                  h.riskTag === 'RWA'
-                    ? 'RWA'
-                    : h.riskTag === 'SAFE'
-                      ? 'verified'
-                      : h.riskTag === 'RISK'
-                        ? 'high risk'
-                        : 'long-tail'
+                const { tone, badge } = holdingTagStyle(h.riskTag)
                 return (
                   <TokenRow
                     key={`${h.address}-${h.symbol}`}

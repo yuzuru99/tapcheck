@@ -4,6 +4,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { analyzeMemecoinIntel } from './bundleAnalyzer.js';
 import { CoinGeckoClient } from './coingecko.js';
 import { BASE58_REGEX, parseSolanaInput } from './parser.js';
+import { classifyHolding, NATIVE_SOL_ADDRESS } from './holdings.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
 import {
   SKR_TOKEN_MINT,
@@ -723,6 +724,8 @@ app.get('/api/wallet/:addressOrSkr', async (c) => {
 
   let computedTotalUsd = 0;
   const heldCoinIds = new Set<string>();
+  /** mint address -> CoinGecko coin id (from the wallet payload or a lookup). */
+  const coinIdByAddress = new Map<string, string>();
   const holdings: WalletHolding[] = [];
   for (const attr of rawHoldings.slice(0, 40)) {
     const address =
@@ -743,14 +746,9 @@ app.get('/api/wallet/:addressOrSkr', async (c) => {
       toFiniteNumber(attr.price_change_24h_percentage);
     const pnl = pnlMap.get(address);
 
-    const isNativeSol = address === '11111111111111111111111111111111';
-    const isTrustedMint = isNativeSol || KNOWN_ISSUER_MANAGED_MINTS.has(address);
-    const isVerifiedRwa = coinId !== null && /[xX]$/.test(symbol) && valueUsd > 0;
-    const riskTag: WalletHolding['riskTag'] = isVerifiedRwa
-      ? 'RWA'
-      : isTrustedMint || (coinId !== null && valueUsd >= 10)
-        ? 'SAFE'
-        : 'WATCH';
+    if (coinId) coinIdByAddress.set(address, coinId);
+    // Tag is finalised after the multi-token + category lookups below.
+    const riskTag: WalletHolding['riskTag'] = 'WATCH';
 
     computedTotalUsd += valueUsd;
     holdings.push({
@@ -765,6 +763,52 @@ app.get('/api/wallet/:addressOrSkr', async (c) => {
       realisedPnlUsd: pnl?.realised ?? null,
       unrealisedPnlUsd: pnl?.unrealised ?? null,
       riskTag,
+    });
+  }
+
+  // ── Fill in coin ids the wallet payload omitted, then tag every holding ──
+  const missingCoinId = holdings
+    .map((h) => h.address)
+    .filter((addr) => addr.length >= 32 && addr !== NATIVE_SOL_ADDRESS && !coinIdByAddress.has(addr));
+
+  for (let i = 0; i < missingCoinId.length; i += 25) {
+    const chunk = missingCoinId.slice(i, i + 25);
+    const multiRes = await cg.getMultiTokens(chunk);
+    endpointsUsed.push(multiRes.status);
+    const list = Array.isArray(multiRes.data?.data)
+      ? (multiRes.data.data as Array<Record<string, unknown>>)
+      : [];
+    for (const item of list) {
+      const attr = asRecord(item.attributes);
+      const addr = typeof attr?.address === 'string' ? attr.address : '';
+      const id = typeof attr?.coingecko_coin_id === 'string' ? attr.coingecko_coin_id : '';
+      if (addr && id) {
+        coinIdByAddress.set(addr, id);
+        heldCoinIds.add(id);
+      }
+    }
+  }
+
+  // Meme vs other indexed tokens comes from CoinGecko categories (cached 24 h).
+  const uniqueCoinIds = [...new Set(holdings.map((h) => coinIdByAddress.get(h.address)).filter(Boolean))] as string[];
+  const categoriesByCoinId = new Map<string, string[]>();
+  for (let i = 0; i < uniqueCoinIds.length; i += 6) {
+    const chunk = uniqueCoinIds.slice(i, i + 6);
+    const fetched = await Promise.all(chunk.map((id) => cg.getCoinCategories(id)));
+    fetched.forEach((res, idx) => {
+      const cats = Array.isArray(res.data?.categories) ? res.data?.categories : null;
+      if (cats) categoriesByCoinId.set(chunk[idx], cats);
+    });
+  }
+
+  for (const holding of holdings) {
+    const coinId = coinIdByAddress.get(holding.address) ?? null;
+    holding.riskTag = classifyHolding({
+      address: holding.address,
+      symbol: holding.symbol,
+      coinId,
+      valueUsd: holding.valueUsd,
+      categories: coinId ? (categoriesByCoinId.get(coinId) ?? null) : null,
     });
   }
 

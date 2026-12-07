@@ -102,6 +102,17 @@ export class CoinGeckoClient {
     );
   }
 
+  /**
+   * Category names for one CoinGecko coin (used to tell memes apart from other
+   * indexed tokens). Cheap field set, cached for a day: categories rarely move.
+   */
+  getCoinCategories(coinId: string) {
+    return this.getJson<{ categories?: string[] }>(
+      `/coins/${encodeURIComponent(coinId)}?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false&sparkline=false`,
+      24 * 60 * 60_000
+    );
+  }
+
   getTokenPools(tokenAddress: string) {
     return this.getJson<Record<string, unknown>>(
       `/onchain/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/pools?page=1`,

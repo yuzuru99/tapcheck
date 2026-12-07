@@ -139,7 +139,7 @@ export interface WalletHolding {
   priceChange24hPct: number | null
   realisedPnlUsd: number | null
   unrealisedPnlUsd: number | null
-  riskTag: 'SAFE' | 'WATCH' | 'RISK' | 'RWA'
+  riskTag: 'SAFE' | 'WATCH' | 'RISK' | 'RWA' | 'MEME' | 'TRACKED'
 }
 
 export interface WalletResponse {
