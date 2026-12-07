@@ -1,5 +1,6 @@
 import * as Linking from 'expo-linking'
-import { RefreshCw, ShieldCheck, Wallet as WalletIcon, Radar as RadarIcon } from 'lucide-react-native'
+import { useRouter } from 'expo-router'
+import { Info, RefreshCw, ShieldCheck, Wallet as WalletIcon, Radar as RadarIcon } from 'lucide-react-native'
 import React, { useCallback, useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -27,6 +28,7 @@ export default function HomeScreen() {
   const [refreshNonce, setRefreshNonce] = useState(0)
   const [rules, setRules] = useState<RadarRule[]>([])
   const [hasSgt, setHasSgt] = useState(false)
+  const router = useRouter()
 
   // Network chip in the header is live: it reads the app's selected cluster and
   // tapping it switches Devnet <-> Mainnet (same switch the MWA connect uses).
@@ -120,6 +122,14 @@ export default function HomeScreen() {
             accessibilityLabel="Refresh data"
           >
             <RefreshCw size={15} color={theme.textMuted} strokeWidth={2.2} />
+          </Pressable>
+          <Pressable
+            style={styles.headerBtn}
+            onPress={() => router.push('/about')}
+            accessibilityRole="button"
+            accessibilityLabel="About TapCheck"
+          >
+            <Info size={15} color={theme.textMuted} strokeWidth={2.2} />
           </Pressable>
         </View>
       </View>
