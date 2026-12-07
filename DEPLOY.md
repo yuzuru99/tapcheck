@@ -1,54 +1,58 @@
-# Deploy backend TapCheck (tanpa terminal)
+# Deploy & Build — TapCheck (alur yang sudah dipakai, jangan diubah)
 
-Project: `tapcheck-api` → https://tapcheck-api.pages.dev
-Build lokal sudah diverifikasi: `npm run build` bersih, 6/6 test lulus, dan rate limiter
-diuji di `wrangler pages dev` → **60 request pertama 200, sisanya 429** (sesuai spec 60 req/menit).
+Base: `D:\Hermes-Project\trading\tapcheck` · Project Pages: `tapcheck-api` → https://tapcheck-api.pages.dev
 
-## Yang berubah dan ikut ter-deploy
+## A. Deploy / update backend ke Cloudflare Pages
 
-| File | Efek |
-|------|------|
-| `backend/src/worker.ts` | rate limiter 3 tingkat: binding native → KV → in-memory |
-| `backend/wrangler.toml` | dokumentasi binding (`RATE_LIMITER`, `RATE_LIMIT_KV`) |
+*(Kalau project/secret belum ada, 3 baris awal itu sekali saja. Update rutin cukup `npm run deploy`.)*
 
-Entry deploy tidak berubah: `backend/functions/[[route]].ts` → `handle(app)` dari `src/worker.ts`,
-jadi kode baru otomatis ikut begitu project di-redeploy.
+```powershell
+cd D:\Hermes-Project\trading\tapcheck\backend
+# sekali di awal (sudah pernah dijalankan):
+# npx wrangler login
+# npx wrangler pages project create tapcheck-api --production-branch main
+# npx wrangler pages secret put COINGECKO_API_KEY --project-name tapcheck-api
 
-## Cara A — Dashboard + GitHub (paling aman, tanpa terminal)
-
-1. **Push repo ke GitHub** pakai GitHub Desktop: `File → Add local repository` → pilih
-   `D:\Hermes-Project\trading\tapcheck` → `Publish repository`. (Public lebih simpel untuk juri.)
-2. Buka **Cloudflare Dashboard → Workers & Pages → `tapcheck-api`** (project LAMA, jangan bikin baru,
-   supaya secret `COINGECKO_API_KEY` tetap kepakai).
-3. Tab **Settings → Build** → **Connect to Git** → pilih repo + branch `main`, lalu:
-   - **Root directory**: `backend`
-   - **Build command**: (kosongkan)
-   - **Build output directory**: `public`
-4. **Save and Deploy**. Cloudflare akan build + deploy tiap kali kamu push.
-5. Cek: buka https://tapcheck-api.pages.dev/health → harus `{"ok":true,...,"coingeckoConfigured":true}`.
-
-## Cara B — wrangler (kalau ada terminal di mesin lain)
-
-```bash
-cd backend
-npx wrangler pages deploy public --project-name tapcheck-api
+npm run build
+npm test
+npm run deploy
 ```
 
-## Opsional — aktifkan rate limit lintas-isolate (KV)
+Verifikasi: https://tapcheck-api.pages.dev/health → `ok: true`, `coingeckoConfigured: true`; cek juga `/privacy` dan `/terms`.
 
-Binding `RATE_LIMITER` (rate limiting native) **hanya ada di Workers, bukan Pages**, jadi di Pages
-yang dipakai adalah tier KV:
+## B. Preview UI di browser (sebelum build APK)
 
-1. Dashboard → **Storage & Databases → KV → Create instance**, nama `tapcheck-rate-limit`.
-2. Balik ke project `tapcheck-api` → **Settings → Bindings** (atau *Functions → KV namespace bindings*)
-   → **Add → KV namespace**: Variable name **`RATE_LIMIT_KV`**, pilih instance di atas → Save.
-3. **Redeploy** (Retry deployment / push commit kosong).
+```powershell
+cd D:\Hermes-Project\trading\tapcheck\mobile
+npx expo start --web --clear
+```
 
-Tanpa KV pun API tetap jalan: limiter turun ke in-memory per-isolate (proteksi lemah tapi tidak error).
+Buka `http://localhost:8081`.
 
-## Setelah deploy — yang perlu dicek
+## C. Build signed release APK (BlueStacks / Seeker / Solana dApp Store)
 
-- `GET /health` → `ok:true`
-- `GET /api/discover` → ada data, bukan 500
-- 70 request cepat ke `/api/inspect?...` → harus muncul 429 setelah ~60
-- App: input ticker di tab Check → hasil muncul (app pakai `EXPO_PUBLIC_API_URL=https://tapcheck-api.pages.dev`)
+```powershell
+cd D:\Hermes-Project\trading\tapcheck\mobile
+npx tsc --noEmit
+npm test
+npx eas-cli login
+npx eas-cli build --platform android --profile dapp-store
+```
+
+APK release `arm64-v8a` di-compile di cloud EAS dengan `EXPO_PUBLIC_API_URL=https://tapcheck-api.pages.dev` tertanam. Unduh `.apk` dari link EAS, install ke BlueStacks / HP Android (`adb install nama-file.apk`).
+
+## D. Checklist submit Superteam Earn (sebelum 15 Desember 2026)
+
+1. Push `D:\Hermes-Project\trading\tapcheck` ke public GitHub repo — pastikan `.env` & `.dev.vars` tidak ikut.
+2. Upload `.apk` ke GitHub Releases, taruh link download di bagian atas `README.md`.
+3. 2–4 screenshot dari APK yang jalan di BlueStacks/Android → masukkan ke `README.md`.
+4. Video demo ≤ 3 menit (3 kategori, inspect RWA `NVDAx` + memecoin trending dengan badge GMGN, connect & sign Devnet pakai Fake Wallet/MWA) → submit ke listing **Seeker Mobile Apps**.
+
+---
+
+## Catatan perubahan terakhir (tambahan saja — alur A–D di atas tidak berubah)
+
+- `backend/src/worker.ts`: rate limiter 3 tingkat — binding native `RATE_LIMITER` → `RATE_LIMIT_KV` → in-memory. **Tidak menambah langkah deploy**; `npm run deploy` sudah membawanya.
+- Entry deploy tetap: `functions/[[route]].ts` → `handle(app)` dari `src/worker.ts`.
+- Sudah diuji lokal pakai `wrangler pages dev`: 70 request → 60×200 lalu 10×429.
+- Opsional, di luar alur: binding `RATE_LIMITER` tidak tersedia di Pages. Kalau mau limit lintas-isolate, tambah KV namespace `RATE_LIMIT_KV` lewat Dashboard → project `tapcheck-api` → Settings → Bindings. Tanpa itu limiter turun ke in-memory dan API tetap normal.
