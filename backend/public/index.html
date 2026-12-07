@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TapCheck — Solana Seeker API Proxy</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0B0E14; color: #E6EDF3; max-width: 680px; margin: 48px auto; padding: 0 20px; line-height: 1.6; }
+    h1 { color: #14F195; margin-bottom: 4px; }
+    a { color: #14F195; }
+    code { background: #131823; padding: 2px 6px; border-radius: 6px; border: 1px solid #253047; }
+    .card { background: #131823; border: 1px solid #253047; border-radius: 12px; padding: 16px; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <h1>TapCheck API</h1>
+  <p>Solana Seeker pre-trade safety, RWA fair-price spread, and wallet PnL proxy.</p>
+  <div class="card">
+    <p><strong>Endpoints:</strong></p>
+    <ul>
+      <li><a href="/health">/health</a></li>
+      <li><code>GET /api/inspect?q=NVDAx</code></li>
+      <li><code>GET /api/wallet/:addressOrSkr</code></li>
+      <li><code>GET /api/rwa/featured</code></li>
+      <li><code>POST /api/radar/check</code></li>
+    </ul>
+    <p><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p>
+  </div>
+  <p style="color:#8B949E;font-size:13px;margin-top:24px;">Data powered by <a href="https://www.coingecko.com">CoinGecko API</a>.</p>
+</body>
+</html>

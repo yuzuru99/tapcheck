@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<title>TapCheck — UI v2 Proposal</title>
+<style>
+  :root{
+    --bg:#06080D; --bg2:#0A0E16;
+    --surface:#0E131F; --surface2:#131A28; --surface3:#182136;
+    --border:#1B2436; --border2:#26314A;
+    --text:#EAF0F7; --text2:#9AA6BC; --text3:#6B7891;
+    --emerald:#14F195; --emerald-d:#0BD07E; --purple:#9945FF; --purple2:#C08BFF;
+    --blue:#38BDF8; --red:#FF5470; --amber:#FFB020;
+    --r:20px; --r-sm:14px; --r-xs:10px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-font-smoothing:antialiased}
+  body{
+    background:radial-gradient(1200px 600px at 10% -10%, rgba(20,241,149,.10), transparent 60%),
+               radial-gradient(900px 500px at 90% 0%, rgba(153,69,255,.12), transparent 55%),
+               var(--bg);
+    color:var(--text);
+    font-family:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
+    padding:28px 20px 60px;
+  }
+  .num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+
+  /* ---------- board header ---------- */
+  .board-head{max-width:1280px;margin:0 auto 26px}
+  .kicker{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--text3);font-weight:700}
+  .board-head h1{font-size:26px;font-weight:800;letter-spacing:-.02em;margin-top:6px}
+  .board-head h1 span{color:var(--emerald)}
+  .board-head p{color:var(--text2);font-size:13px;margin-top:8px;max-width:760px;line-height:1.6}
+  .tokens{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+  .tok{display:flex;align-items:center;gap:7px;background:var(--surface);border:1px solid var(--border);
+       border-radius:999px;padding:6px 11px;font-size:11px;color:var(--text2);font-weight:600}
+  .sw{width:11px;height:11px;border-radius:4px}
+
+  /* ---------- phone frames ---------- */
+  .rack{display:flex;flex-wrap:wrap;gap:26px;justify-content:flex-start;max-width:1280px;margin:0 auto}
+  .phone{
+    width:352px;height:730px;border-radius:38px;background:var(--bg2);
+    border:1px solid var(--border2);
+    box-shadow:0 30px 80px -30px rgba(0,0,0,.9), 0 0 0 8px #0B0F18, 0 0 0 9px #1B2436;
+    overflow:hidden;position:relative;display:flex;flex-direction:column;
+  }
+  .notch{height:26px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .notch i{width:70px;height:5px;border-radius:99px;background:#1B2436;display:block}
+  .screen{flex:1;overflow:hidden;display:flex;flex-direction:column;position:relative}
+  .scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:0 16px 96px;scrollbar-width:none}
+  .scroll::-webkit-scrollbar{width:0}
+
+  /* ---------- shared atoms ---------- */
+  .topbar{display:flex;align-items:center;justify-content:space-between;padding:4px 16px 14px}
+  .brand{font-size:19px;font-weight:800;letter-spacing:-.02em}
+  .brand b{color:var(--emerald);font-weight:800}
+  .icon-btn{width:34px;height:34px;border-radius:11px;background:var(--surface);border:1px solid var(--border);
+            display:grid;place-items:center;color:var(--text2)}
+  .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 9px;font-size:10px;
+        font-weight:700;letter-spacing:.02em;border:1px solid transparent;white-space:nowrap}
+  .pill.e{color:var(--emerald);background:rgba(20,241,149,.12);border-color:rgba(20,241,149,.28)}
+  .pill.p{color:var(--purple2);background:rgba(153,69,255,.14);border-color:rgba(153,69,255,.30)}
+  .pill.a{color:var(--amber);background:rgba(255,176,32,.12);border-color:rgba(255,176,32,.28)}
+  .pill.r{color:var(--red);background:rgba(255,84,112,.12);border-color:rgba(255,84,112,.28)}
+  .pill.n{color:var(--text2);background:rgba(154,166,188,.10);border-color:var(--border2)}
+  .up{color:var(--emerald)} .down{color:var(--red)} .mut{color:var(--text2)}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px}
+  .sec-head{display:flex;align-items:baseline;justify-content:space-between;margin:18px 0 10px}
+  .sec-head h3{font-size:14px;font-weight:800;letter-spacing:-.01em}
+  .sec-head span{font-size:11px;color:var(--emerald);font-weight:700}
+
+  /* search */
+  .search{display:flex;align-items:center;gap:9px;background:var(--surface);border:1px solid var(--border2);
+          border-radius:16px;padding:12px 12px 12px 13px;margin-top:2px}
+  .search .ph{flex:1;color:var(--text3);font-size:12.5px}
+  .go{background:linear-gradient(180deg,var(--emerald),var(--emerald-d));color:#04170F;font-weight:800;
+      font-size:12px;padding:8px 13px;border-radius:11px;letter-spacing:.01em}
+
+  /* segmented tabs */
+  .seg{display:flex;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:4px;margin-top:14px}
+  .seg div{flex:1;text-align:center;font-size:11px;font-weight:700;color:var(--text3);padding:8px 4px;border-radius:10px}
+  .seg div.on{color:var(--text);background:var(--surface3);box-shadow:0 1px 0 rgba(255,255,255,.04) inset}
+
+  /* token row */
+  .row{display:flex;align-items:center;gap:11px;padding:11px 0;border-bottom:1px solid rgba(27,36,54,.75)}
+  .row:last-child{border-bottom:0}
+  .av{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:12px;font-weight:800;
+      flex:0 0 auto;background:var(--surface3);border:1px solid var(--border2);color:var(--text)}
+  .av.e{background:rgba(20,241,149,.13);border-color:rgba(20,241,149,.3);color:var(--emerald)}
+  .av.p{background:rgba(153,69,255,.15);border-color:rgba(153,69,255,.32);color:var(--purple2)}
+  .av.a{background:rgba(255,176,32,.13);border-color:rgba(255,176,32,.3);color:var(--amber)}
+  .row .mid{flex:1;min-width:0}
+  .row .t1{font-size:13px;font-weight:750;display:flex;align-items:center;gap:6px}
+  .row .t2{font-size:10.5px;color:var(--text3);margin-top:3px;display:flex;gap:6px;align-items:center}
+  .row .end{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+  .price{font-size:12.5px;font-weight:750}
+  .chg{font-size:10.5px;font-weight:750}
+
+  /* ring score */
+  .ring{position:relative;width:34px;height:34px;border-radius:50%;flex:0 0 auto;
+        background:conic-gradient(var(--rc) calc(var(--v)*1%), #1E2740 0)}
+  .ring::after{content:'';position:absolute;inset:4px;border-radius:50%;background:var(--surface)}
+  .ring span{position:absolute;inset:0;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--rc);z-index:1}
+
+  /* sparkline */
+  .spark{width:52px;height:26px;flex:0 0 auto}
+
+  /* tabbar */
+  .tabbar{position:absolute;bottom:0;left:0;right:0;height:74px;display:flex;align-items:center;
+          background:rgba(10,14,22,.92);backdrop-filter:blur(14px);border-top:1px solid var(--border);
+          padding:0 10px 10px}
+  .tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:14px;color:var(--text3);font-size:9.5px;font-weight:700}
+  .tab.on{color:var(--emerald)}
+  .tab.on .ico{background:rgba(20,241,149,.12);border-radius:12px}
+
+  /* hero detail */
+  .hero{position:relative;border-radius:var(--r);padding:16px;margin-top:4px;overflow:hidden;
+        background:linear-gradient(160deg,rgba(153,69,255,.20),rgba(20,241,149,.08) 55%,rgba(14,19,31,1));
+        border:1px solid rgba(153,69,255,.26)}
+  .hero .glow{position:absolute;width:180px;height:180px;border-radius:50%;right:-60px;top:-70px;
+              background:radial-gradient(circle,rgba(192,139,255,.35),transparent 65%)}
+  .back{display:flex;justify-content:space-between;font-size:10.5px;color:var(--text2);font-weight:700;margin-bottom:12px}
+  .tk{display:flex;align-items:center;gap:11px;position:relative}
+  .tk .big{font-size:18px;font-weight:800;letter-spacing:-.02em}
+  .px{font-size:22px;font-weight:800;letter-spacing:-.03em}
+  .verdict{display:flex;align-items:center;gap:10px;margin-top:14px;padding:11px 12px;border-radius:14px;
+           background:rgba(6,8,13,.55);border:1px solid rgba(153,69,255,.22)}
+  .verdict .vt{flex:1}
+  .verdict .vt b{display:block;font-size:12.5px;font-weight:800}
+  .verdict .vt i{display:block;font-size:10px;color:var(--text3);font-style:normal;margin-top:3px}
+
+  /* spread meter */
+  .meter{position:relative;height:10px;border-radius:99px;margin:12px 0 6px;
+         background:linear-gradient(90deg,var(--blue) 0%,var(--emerald) 34%,var(--emerald) 46%,var(--amber) 62%,var(--red) 100%);
+         opacity:.9}
+  .meter .pin{position:absolute;top:-4px;width:4px;height:18px;border-radius:99px;background:#fff;
+              box-shadow:0 0 0 3px rgba(6,8,13,.85), 0 0 12px rgba(255,255,255,.6)}
+  .scale{display:flex;justify-content:space-between;font-size:9px;color:var(--text3);font-weight:700}
+  .duo{display:flex;gap:10px;margin-top:12px}
+  .duo>div{flex:1;background:rgba(6,8,13,.5);border:1px solid var(--border);border-radius:13px;padding:10px}
+  .duo .lbl{font-size:9.5px;color:var(--text3);font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+  .duo .val{font-size:14px;font-weight:800;margin-top:5px}
+  .duo .sub{font-size:9.5px;color:var(--text3);margin-top:3px}
+
+  /* stat grid */
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  .stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);padding:10px 11px}
+  .stat .k{font-size:9.5px;color:var(--text3);font-weight:700;letter-spacing:.04em;text-transform:uppercase;display:flex;align-items:center;gap:5px}
+  .stat .v{font-size:13px;font-weight:800;margin-top:6px;display:flex;align-items:center;gap:5px}
+  .dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto}
+
+  /* wallets list */
+  .wl{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid rgba(27,36,54,.7)}
+  .wl:last-child{border-bottom:0}
+  .wl .ad{font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:11px;font-weight:600;flex:1}
+  .chip{font-size:9px;font-weight:800;padding:3px 6px;border-radius:6px;letter-spacing:.02em}
+
+  /* sticky action bar */
+  .actions{position:absolute;left:0;right:0;bottom:0;display:flex;gap:9px;padding:12px 16px 22px;
+           background:linear-gradient(180deg,rgba(6,8,13,0),rgba(6,8,13,.95) 40%);
+           backdrop-filter:blur(12px);border-top:1px solid rgba(27,36,54,.6)}
+  .btn{flex:1;text-align:center;font-size:12.5px;font-weight:800;padding:13px 0;border-radius:14px;letter-spacing:.01em}
+  .btn.pri{background:linear-gradient(180deg,var(--emerald),var(--emerald-d));color:#04170F}
+  .btn.ghost{background:var(--surface2);border:1px solid var(--border2);color:var(--text)}
+
+  /* wallet screen */
+  .bal{position:relative;overflow:hidden;border-radius:22px;padding:16px;border:1px solid rgba(20,241,149,.22);
+       background:linear-gradient(150deg,rgba(20,241,149,.16),rgba(10,14,22,.9) 48%,rgba(153,69,255,.14))}
+  .bal .glow2{position:absolute;width:200px;height:200px;right:-70px;bottom:-90px;border-radius:50%;
+              background:radial-gradient(circle,rgba(20,241,149,.22),transparent 65%)}
+  .bal .lbl{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--text2);font-weight:700}
+  .bal .amt{font-size:31px;font-weight:800;letter-spacing:-.03em;margin-top:6px}
+  .bal .sub{font-size:12px;color:var(--text2);margin-top:4px;font-weight:600}
+  .pnl{display:flex;gap:8px;margin-top:14px}
+  .pnl>div{flex:1;background:rgba(6,8,13,.55);border-radius:12px;padding:9px 10px;border:1px solid var(--border)}
+  .pnl .k{font-size:9px;color:var(--text3);font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+  .pnl .v{font-size:13.5px;font-weight:800;margin-top:4px}
+
+  /* insight */
+  .insight{border-radius:var(--r);padding:13px;margin-top:14px;
+           background:linear-gradient(150deg,rgba(153,69,255,.16),rgba(14,19,31,.9));
+           border:1px solid rgba(153,69,255,.26)}
+  .insight .h{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:800;color:var(--purple2)}
+  .insight p{font-size:11.5px;line-height:1.55;color:var(--text2);margin-top:7px}
+  .insight p b{color:var(--text)}
+
+  /* radar */
+  .rule{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:13px;margin-bottom:9px}
+  .rule .h{display:flex;align-items:center;gap:9px}
+  .rule .h .nm{flex:1;font-size:13px;font-weight:800}
+  .bar{height:7px;border-radius:99px;background:#1B2436;margin-top:11px;overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:99px}
+  .rule .foot{display:flex;justify-content:space-between;font-size:10px;color:var(--text3);margin-top:7px;font-weight:700}
+  .switch{width:34px;height:20px;border-radius:99px;background:rgba(20,241,149,.25);position:relative;border:1px solid rgba(20,241,149,.4)}
+  .switch::after{content:'';position:absolute;top:2px;right:2px;width:14px;height:14px;border-radius:50%;background:var(--emerald)}
+  .switch.off{background:#1B2436;border-color:var(--border2)}
+  .switch.off::after{right:auto;left:2px;background:#5A6780}
+
+  /* skeleton demo */
+  .sk{background:linear-gradient(90deg,#131A28 25%,#1B2436 50%,#131A28 75%);background-size:200% 100%;
+      animation:sh 1.4s infinite;border-radius:8px}
+  @keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+  .caption{max-width:1280px;margin:8px auto 0;font-size:11px;color:var(--text3);line-height:1.7}
+  .caption b{color:var(--text2)}
+  .lab{max-width:1280px;margin:34px auto 12px;display:flex;align-items:center;gap:10px}
+  .lab h2{font-size:13px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:var(--text2)}
+  .lab .line{flex:1;height:1px;background:var(--border)}
+  svg{display:block}
+</style>
+</head>
+<body>
+
+<div class="board-head">
+  <div class="kicker">TapCheck · UI Redesign Proposal v2</div>
+  <h1><span>Tap</span>Check — <span style="color:var(--purple2)">Pro Trader Terminal</span></h1>
+  <p>Design system baru: <b>8-pt spacing, 3 tingkat elevasi, score ring, sparkline, sticky action bar</b>, dan ikon garis (lucide) menggantikan emoji. Warna brand dipertahankan (emerald Solana + purple Seeker), tapi kontras, hierarki, dan kerapatan info dirapikan supaya terbaca di layar HP juri.</p>
+  <div class="tokens">
+    <span class="tok"><i class="sw" style="background:#0E131F;border:1px solid #1B2436"></i>surface</span>
+    <span class="tok"><i class="sw" style="background:#14F195"></i>emerald #14F195</span>
+    <span class="tok"><i class="sw" style="background:#9945FF"></i>purple #9945FF</span>
+    <span class="tok"><i class="sw" style="background:#FFB020"></i>amber</span>
+    <span class="tok"><i class="sw" style="background:#FF5470"></i>red</span>
+    <span class="tok"><i class="sw" style="background:#38BDF8"></i>blue</span>
+    <span class="tok">radius 10 / 14 / 20</span>
+    <span class="tok">type 9.5 · 11 · 13 · 18 · 31</span>
+  </div>
+</div>
+
+<div class="lab"><h2>01 — Home / Check</h2><div class="line"></div></div>
+
+<div class="rack">
+  <!-- ============ SCREEN 1: HOME ============ -->
+  <div class="phone">
+    <div class="notch"><i></i></div>
+    <div class="screen">
+      <div class="topbar" style="padding-top:6px">
+        <div class="brand"><b>Tap</b>Check</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span class="pill e">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 2 4 6v6c0 5 3.4 8.6 8 10 4.6-1.4 8-5 8-10V6l-8-4Z"/></svg>
+            Devnet
+          </span>
+          <div class="icon-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7M21 3v6h-6"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="scroll">
+        <div class="search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6B7891" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <div class="ph">Ticker, contract, pool URL, or .skr</div>
+          <div class="go">Check</div>
+        </div>
+
+        <div style="display:flex;gap:6px;margin-top:10px">
+          <span class="pill n">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="8" y="3" width="8" height="18" rx="2"/><path d="M12 3v18"/></svg>
+            Clipboard: 7xKX…9fQ2
+          </span>
+          <span class="pill p">NVDAx</span>
+          <span class="pill a">BONK</span>
+        </div>
+
+        <div class="seg">
+          <div class="on">Memes</div>
+          <div>Stocks &amp; RWA</div>
+          <div>Bluechips</div>
+        </div>
+
+        <div class="sec-head">
+          <h3>Trending on Solana</h3>
+          <span>Top 10 · GT score</span>
+        </div>
+
+        <!-- rows -->
+        <div class="card" style="padding:4px 12px">
+          <div class="row">
+            <div class="av e">B</div>
+            <div class="mid">
+              <div class="t1">BONK <span class="pill e">safe</span></div>
+              <div class="t2">Raydium · 128k holders · GT 94</div>
+            </div>
+            <svg class="spark" viewBox="0 0 52 26" preserveAspectRatio="none">
+              <polyline points="0,20 7,17 14,19 21,12 28,14 35,8 42,10 52,4" fill="none" stroke="#14F195" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <div class="end">
+              <div class="price num">$0.0000214</div>
+              <div class="chg up num">▲ 12.4%</div>
+            </div>
+            <div class="ring" style="--v:88;--rc:#14F195"><span>88</span></div>
+          </div>
+
+          <div class="row">
+            <div class="av a">W</div>
+            <div class="mid">
+              <div class="t1">WIF <span class="pill a">moderate</span></div>
+              <div class="t2">Orca · 84k holders · burn 0</div>
+            </div>
+            <svg class="spark" viewBox="0 0 52 26" preserveAspectRatio="none">
+              <polyline points="0,8 7,12 14,9 21,16 28,13 35,19 42,16 52,21" fill="none" stroke="#FF5470" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <div class="end">
+              <div class="price num">$1.842</div>
+              <div class="chg down num">▼ 6.1%</div>
+            </div>
+            <div class="ring" style="--v:61;--rc:#FFB020"><span>61</span></div>
+          </div>
+
+          <div class="row">
+            <div class="av">P</div>
+            <div class="mid">
+              <div class="t1">POPCAT</div>
+              <div class="t2">Meteora · 41k · bundle HIGH</div>
+            </div>
+            <svg class="spark" viewBox="0 0 52 26" preserveAspectRatio="none">
+              <polyline points="0,14 7,10 14,15 21,11 28,18 35,14 42,20 52,17" fill="none" stroke="#9AA6BC" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <div class="end">
+              <div class="price num">$0.2841</div>
+              <div class="chg up num">▲ 3.2%</div>
+            </div>
+            <div class="ring" style="--v:34;--rc:#FF5470"><span>34</span></div>
+          </div>
+
+          <div class="row">
+            <div class="av p">M</div>
+            <div class="mid">
+              <div class="t1">MOODENG <span class="pill n">new</span></div>
+              <div class="t2">Raydium · 6h old · liq $412k</div>
+            </div>
+            <svg class="spark" viewBox="0 0 52 26" preserveAspectRatio="none">
+              <polyline points="0,22 7,18 14,13 21,15 28,7 35,9 42,3 52,6" fill="none" stroke="#14F195" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <div class="end">
+              <div class="price num">$0.0412</div>
+              <div class="chg up num">▲ 44.9%</div>
+            </div>
+            <div class="ring" style="--v:72;--rc:#14F195"><span>72</span></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:10px;text-align:center;padding:11px">
+          <span style="font-size:12px;font-weight:800;color:var(--emerald)">Load 10 more</span>
+        </div>
+
+        <div class="sec-head"><h3>Recent checks</h3><span>Clear</span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <span class="pill e">NVDAx 92</span>
+          <span class="pill a">BONK 61</span>
+          <span class="pill r">FAKE 18</span>
+          <span class="pill p">PAXG 88</span>
+        </div>
+        <div style="font-size:9.5px;color:var(--text3);text-align:center;margin-top:16px">Data by CoinGecko · scores are TapCheck's own model</div>
+      </div>
+
+      <div class="tabbar">
+        <div class="tab on">
+          <span class="ico" style="padding:5px 9px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m3 17 6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>
+          </span>Check
+        </div>
+        <div class="tab">
+          <span class="ico" style="padding:5px 9px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2.5" y="6" width="19" height="13" rx="3"/><path d="M16 12h3"/></svg>
+          </span>Wallet
+        </div>
+        <div class="tab">
+          <span class="ico" style="padding:5px 9px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="2.2"/><path d="M12 4a8 8 0 0 1 8 8M12 20a8 8 0 0 1-8-8"/><circle cx="12" cy="12" r="6"/></svg>
+          </span>Radar <span style="color:var(--emerald)">3</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ SCREEN 2: INSPECTOR ============ -->
+  <div class="phone">
+    <div class="notch"><i></i></div>
+    <div class="screen">
+      <div class="scroll" style="padding-bottom:110px">
+        <div class="hero">
+          <div class="glow"></div>
+          <div class="back">
+            <span>← Categories</span>
+            <span>↻ Refresh</span>
+          </div>
+          <div class="tk">
+            <div class="av p" style="width:40px;height:40px;border-radius:13px;font-size:14px">N</div>
+            <div style="flex:1">
+              <div class="big">NVDAx</div>
+              <div style="font-size:10px;color:var(--text2);font-weight:700;margin-top:3px">xStocks · Backed 1:1 · Raydium</div>
+            </div>
+            <div style="text-align:right">
+              <div class="px num">$132.10</div>
+              <div class="chg up num" style="margin-top:3px">▲ 0.84%</div>
+            </div>
+          </div>
+
+          <div class="verdict">
+            <div class="ring" style="--v:92;--rc:#C08BFF;width:42px;height:42px"><span style="font-size:12px">92</span></div>
+            <div class="vt">
+              <b style="color:var(--purple2)">RWA / VERIFIED · fair price</b>
+              <i>Issuer-managed authorities · spread within tolerance</i>
+            </div>
+            <span class="pill p">RWA</span>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:10px">
+          <div class="sec-head" style="margin:0 0 6px">
+            <h3 style="font-size:12.5px">Fair-price spread</h3>
+            <span style="color:var(--purple2)">+2.87% over ref</span>
+          </div>
+          <div class="meter"><div class="pin" style="left:61%"></div></div>
+          <div class="scale"><span>−3% cheap</span><span>0%</span><span>+4% rich</span></div>
+          <div class="duo">
+            <div><div class="lbl">Pool price</div><div class="val num">$132.10</div><div class="sub">Raydium NVDAx/SOL</div></div>
+            <div><div class="lbl">Market ref</div><div class="val num">$128.42</div><div class="sub">CoinGecko · xStocks</div></div>
+          </div>
+        </div>
+
+        <div class="sec-head"><h3>Safety</h3><span>6 checks</span></div>
+        <div class="grid">
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--emerald)"></i>Mint authority</div><div class="v" style="color:var(--emerald)">Revoked</div></div>
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--emerald)"></i>Freeze auth</div><div class="v" style="color:var(--emerald)">None</div></div>
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--purple)"></i>GT score</div><div class="v num">94 / 100</div></div>
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--amber)"></i>Pool age</div><div class="v num">4d 11h</div></div>
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--blue)"></i>Liquidity</div><div class="v num">$1.24M</div></div>
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--red)"></i>Top 10</div><div class="v num">18.4%</div></div>
+        </div>
+
+        <div class="sec-head"><h3>Smart wallets</h3><span>4 signals</span></div>
+        <div class="card" style="padding:6px 12px">
+          <div class="wl">
+            <div class="av e" style="width:26px;height:26px;border-radius:9px;font-size:10px">👑</div>
+            <div class="ad">5Q7x…pNa2</div>
+            <span class="chip" style="color:var(--amber);background:rgba(255,176,32,.14)">TOP EARNER #1</span>
+            <div class="num" style="font-size:11.5px;font-weight:800;color:var(--emerald)">+$84.2k</div>
+          </div>
+          <div class="wl">
+            <div class="av p" style="width:26px;height:26px;border-radius:9px;font-size:10px">🔥</div>
+            <div class="ad">7bRe…4kQd</div>
+            <span class="chip" style="color:var(--purple2);background:rgba(153,69,255,.16)">ALPHA SNIPER</span>
+            <div class="num" style="font-size:11.5px;font-weight:800;color:var(--emerald)">+$12.6k</div>
+          </div>
+          <div class="wl">
+            <div class="av" style="width:26px;height:26px;border-radius:9px;font-size:10px">🤖</div>
+            <div class="ad">J1t0…9xMz</div>
+            <span class="chip" style="color:var(--blue);background:rgba(56,189,248,.14)">JITO / MEV</span>
+            <div class="num" style="font-size:11.5px;font-weight:800;color:var(--text2)">$0 est.</div>
+          </div>
+        </div>
+        <div style="font-size:9.5px;color:var(--text3);text-align:center;margin-top:12px">Tap any wallet to inspect · not investment advice</div>
+      </div>
+
+      <div class="actions">
+        <div class="btn ghost">
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 12h6M9 8h6M9 16h3"/><rect x="4" y="3" width="16" height="18" rx="3"/></svg>
+            Copy CA
+          </span>
+        </div>
+        <div class="btn pri">
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 16 20 8l-4 8-4-2-4 4-4-2Z"/></svg>
+            Memo proof
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ SCREEN 3: WALLET ============ -->
+  <div class="phone">
+    <div class="notch"><i></i></div>
+    <div class="screen">
+      <div class="topbar">
+        <div class="brand" style="font-size:15px">Wallet Sentinel</div>
+        <div style="display:flex;gap:8px">
+          <span class="pill e">Mainnet</span>
+          <div class="icon-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.1 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.1a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9 2 2 0 1 1 0 4Z"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="scroll">
+        <div class="bal">
+          <div class="glow2"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span class="lbl">Portfolio value</span>
+            <span class="pill e">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m4 12 5 5L20 6"/></svg>
+              SGT verified
+            </span>
+          </div>
+          <div class="amt num">$2,143.20</div>
+          <div class="sub num">◆ 12.4820 SOL · mekus.skr</div>
+          <div class="pnl">
+            <div><div class="k">Realised</div><div class="v num up">+$412.80</div></div>
+            <div><div class="k">Unrealised</div><div class="v num down">−$88.14</div></div>
+            <div><div class="k">Win rate</div><div class="v num">62%</div></div>
+          </div>
+        </div>
+
+        <div class="insight">
+          <div class="h">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/></svg>
+            CoinGecko AI insight
+          </div>
+          <p>Your <b>BONK</b> position is <b>+18.4%</b> against a 7-day memecoin median of +4.1%. Rotation into <b>SKR</b> looks cheap on 24h volume delta.</p>
+        </div>
+
+        <div class="sec-head"><h3>Holdings</h3><span>4 assets</span></div>
+        <div class="card" style="padding:6px 12px">
+          <div class="wl" style="padding:10px 0">
+            <div class="av e" style="width:30px;height:30px;border-radius:10px">B</div>
+            <div style="flex:1">
+              <div style="font-size:12px;font-weight:800">BONK</div>
+              <div style="font-size:9.5px;color:var(--text3);font-weight:700;margin-top:2px">2.4M · $1,204.10</div>
+            </div>
+            <div class="num up" style="font-size:11px;font-weight:800">+18.4%</div>
+          </div>
+          <div class="wl" style="padding:10px 0">
+            <div class="av p" style="width:30px;height:30px;border-radius:10px">S</div>
+            <div style="flex:1">
+              <div style="font-size:12px;font-weight:800">SKR</div>
+              <div style="font-size:9.5px;color:var(--text3);font-weight:700;margin-top:2px">840 · $612.40</div>
+            </div>
+            <div class="num down" style="font-size:11px;font-weight:800">−4.2%</div>
+          </div>
+          <div class="wl" style="padding:10px 0">
+            <div class="av" style="width:30px;height:30px;border-radius:10px">J</div>
+            <div style="flex:1">
+              <div style="font-size:12px;font-weight:800">JUP</div>
+              <div style="font-size:9.5px;color:var(--text3);font-weight:700;margin-top:2px">210 · $241.50</div>
+            </div>
+            <div class="num up" style="font-size:11px;font-weight:800">+6.1%</div>
+          </div>
+        </div>
+
+        <div class="sec-head"><h3>Tools</h3><span>3</span></div>
+        <div style="display:flex;gap:8px">
+          <div class="card" style="flex:1;text-align:center;padding:12px 8px">
+            <div style="font-size:11px;font-weight:800">Resolve .skr</div>
+            <div style="font-size:9px;color:var(--text3);margin-top:4px">name → address</div>
+          </div>
+          <div class="card" style="flex:1;text-align:center;padding:12px 8px">
+            <div style="font-size:11px;font-weight:800">Find wallet</div>
+            <div style="font-size:9px;color:var(--text3);margin-top:4px">paste or search</div>
+          </div>
+          <div class="card" style="flex:1;text-align:center;padding:12px 8px">
+            <div style="font-size:11px;font-weight:800">Sample mode</div>
+            <div style="font-size:9px;color:var(--text3);margin-top:4px">read-only</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <div class="tab">
+          <span class="ico" style="padding:5px 9px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m3 17 6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>
+          </span>Check
+        </div>
+        <div class="tab on">
+          <span class="ico" style="padding:5px 9px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2.5" y="6" width="19" height="13" rx="3"/><path d="M16 12h3"/></svg>
+          </span>Wallet
+        </div>
+        <div class="tab">
+          <span class="ico" style="padding:5px 9px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="2.2"/><path d="M12 4a8 8 0 0 1 8 8M12 20a8 8 0 0 1-8-8"/><circle cx="12" cy="12" r="6"/></svg>
+          </span>Radar <span style="color:var(--emerald)">3</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ SCREEN 4: RADAR ============ -->
+  <div class="phone">
+    <div class="notch"><i></i></div>
+    <div class="screen">
+      <div class="topbar">
+        <div class="brand" style="font-size:15px">Radar</div>
+        <span class="pill p">SGT · unlimited</span>
+      </div>
+      <div class="scroll">
+        <div style="display:flex;gap:8px;margin-bottom:14px">
+          <span class="pill e">3 active</span>
+          <span class="pill n">Auto-check 60s</span>
+        </div>
+
+        <div class="rule">
+          <div class="h">
+            <div class="av e" style="width:30px;height:30px;border-radius:10px">B</div>
+            <div class="nm">BONK · LP drop</div>
+            <div class="switch"></div>
+          </div>
+          <div class="bar"><i style="width:90%;background:linear-gradient(90deg,var(--emerald),var(--amber))"></i></div>
+          <div class="foot"><span>−18.0% of −20% target</span><span style="color:var(--amber)">close</span></div>
+        </div>
+
+        <div class="rule">
+          <div class="h">
+            <div class="av p" style="width:30px;height:30px;border-radius:10px">N</div>
+            <div class="nm">NVDAx · spread</div>
+            <div class="switch"></div>
+          </div>
+          <div class="bar"><i style="width:84%;background:linear-gradient(90deg,var(--purple),var(--red))"></i></div>
+          <div class="foot"><span>0.42% of 0.50% cap</span><span style="color:var(--purple2)">near cap</span></div>
+        </div>
+
+        <div class="rule">
+          <div class="h">
+            <div class="av a" style="width:30px;height:30px;border-radius:10px">W</div>
+            <div class="nm">WIF · dip</div>
+            <div class="switch off"></div>
+          </div>
+          <div class="bar"><i style="width:70%;background:var(--text3)"></i></div>
+          <div class="foot"><span>−7.0% of −10% target</span><span>paused</span></div>
+        </div>
+
+        <div class="card" style="margin-top:6px;border-style:dashed;text-align:center;padding:16px">
+          <div style="font-size:12px;font-weight:800;color:var(--emerald)">+ Add watcher</div>
+          <div style="font-size:9.5px;color:var(--text3);margin-top:4px">LP drop · spread · dip · pump</div>
+        </div>
+
+        <div class="sec-head"><h3>Alert log</h3><span>live</span></div>
+        <div class="card" style="padding:10px 12px">
+          <div style="display:flex;gap:8px;align-items:center;font-size:10.5px;color:var(--text2);line-height:1.5">
+            <span class="dot" style="background:var(--amber)"></span>
+            <span><b style="color:var(--text)">NVDAx spread 0.48%</b> · 3m ago · would trigger at 0.50%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <div class="tab">
+          <span class="ico" style="padding:5px 9px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m3 17 6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>
+          </span>Check
+        </div>
+        <div class="tab">
+          <span class="ico" style="padding:5px 9px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2.5" y="6" width="19" height="13" rx="3"/><path d="M16 12h3"/></svg>
+          </span>Wallet
+        </div>
+        <div class="tab on">
+          <span class="ico" style="padding:5px 9px">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="2.2"/><path d="M12 4a8 8 0 0 1 8 8M12 20a8 8 0 0 1-8-8"/><circle cx="12" cy="12" r="6"/></svg>
+          </span>Radar <span style="color:var(--emerald)">3</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="caption">
+  <b>Yang berubah vs sekarang:</b> bottom nav pakai ikon + badge (bukan tombol teks "Home / Check" dan "Radar (3)") · tiap token punya <b>score ring</b> + sparkline sehingga verdict terbaca tanpa buka detail · inspector pakai hero gradient + spread meter yang bisa dibaca dalam 1 detik + sticky action bar (Copy CA / Memo Proof selalu terjangkau) · wallet: angka PnL dipisah realised vs unrealised dengan label uppercase kecil · radar: progress bar ke threshold, bukan cuma persen mentah.
+</div>
+
+<div class="lab"><h2>02 — States (skeleton · empty · risk)</h2><div class="line"></div></div>
+
+<div class="rack">
+  <div class="phone" style="height:520px">
+    <div class="notch"><i></i></div>
+    <div class="screen">
+      <div class="topbar"><div class="brand"><b>Tap</b>Check</div><span class="pill n">loading</span></div>
+      <div class="scroll" style="padding-bottom:20px">
+        <div class="search" style="border-color:var(--border)"><div class="ph" style="flex:1">Ticker, contract, pool URL, or .skr</div><div class="go" style="opacity:.5">Check</div></div>
+        <div class="card" style="margin-top:14px;padding:12px">
+          <div style="display:flex;gap:11px;align-items:center">
+            <div class="sk" style="width:34px;height:34px;border-radius:11px"></div>
+            <div style="flex:1"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:9px;width:40%;margin-top:7px"></div></div>
+            <div class="sk" style="width:34px;height:34px;border-radius:50%"></div>
+          </div>
+          <div style="display:flex;gap:11px;align-items:center;margin-top:14px">
+            <div class="sk" style="width:34px;height:34px;border-radius:11px"></div>
+            <div style="flex:1"><div class="sk" style="height:11px;width:52%"></div><div class="sk" style="height:9px;width:33%;margin-top:7px"></div></div>
+            <div class="sk" style="width:34px;height:34px;border-radius:50%"></div>
+          </div>
+          <div style="display:flex;gap:11px;align-items:center;margin-top:14px">
+            <div class="sk" style="width:34px;height:34px;border-radius:11px"></div>
+            <div style="flex:1"><div class="sk" style="height:11px;width:66%"></div><div class="sk" style="height:9px;width:38%;margin-top:7px"></div></div>
+            <div class="sk" style="width:34px;height:34px;border-radius:50%"></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:10px;border-color:rgba(255,84,112,.4);background:rgba(255,84,112,.06);padding:12px">
+          <div style="font-size:11.5px;font-weight:800;color:var(--red)">Couldn't reach TapCheck API</div>
+          <div style="font-size:10.5px;color:var(--text2);margin-top:5px;line-height:1.5">Showing cached results from 2 min ago. Tap retry to re-check.</div>
+          <div class="btn ghost" style="margin-top:10px;padding:9px 0;font-size:11px">Retry</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="phone" style="height:520px">
+    <div class="notch"><i></i></div>
+    <div class="screen">
+      <div class="topbar"><div class="brand" style="font-size:15px">Wallet Sentinel</div><span class="pill n">not connected</span></div>
+      <div class="scroll" style="padding-bottom:20px">
+        <div class="bal" style="background:var(--surface);border-color:var(--border)">
+          <div class="lbl">Portfolio value</div>
+          <div class="amt num" style="color:var(--text3)">$0.00</div>
+          <div class="sub" style="color:var(--text3)">No wallet connected</div>
+          <div class="btn pri" style="margin-top:16px;padding:12px 0">Connect Seeker / MWA</div>
+        </div>
+        <div class="card" style="margin-top:12px;border-style:dashed;text-align:center;padding:18px">
+          <div style="font-size:12px;font-weight:800">No watchers yet</div>
+          <div style="font-size:10px;color:var(--text3);margin-top:6px;line-height:1.6;max-width:220px;margin-left:auto;margin-right:auto">
+            Add up to 5 free (unlimited with Seeker Genesis Token) and TapCheck will ping you on LP drops, spreads and pumps.
+          </div>
+          <div class="btn ghost" style="margin-top:12px;padding:10px 0;font-size:11.5px">Go to Radar</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="phone" style="height:520px">
+    <div class="notch"><i></i></div>
+    <div class="screen">
+      <div class="scroll" style="padding:0 16px">
+        <div class="hero" style="border-color:rgba(255,84,112,.45);background:linear-gradient(160deg,rgba(255,84,112,.20),rgba(255,176,32,.08) 55%,rgba(14,19,31,1));margin-top:16px">
+          <div class="back"><span>← Categories</span><span>↻</span></div>
+          <div class="tk">
+            <div class="av a" style="width:40px;height:40px;border-radius:13px;font-size:14px">F</div>
+            <div style="flex:1">
+              <div class="big">FAKE</div>
+              <div style="font-size:10px;color:var(--text2);font-weight:700;margin-top:3px">symbol spoof of NVDAx · unverified issuer</div>
+            </div>
+            <div style="text-align:right"><div class="px num">$0.0021</div><div class="chg up num" style="margin-top:3px">▲ 340%</div></div>
+          </div>
+          <div class="verdict" style="border-color:rgba(255,84,112,.4);background:rgba(6,8,13,.6)">
+            <div class="ring" style="--v:18;--rc:#FF5470;width:42px;height:42px"><span style="font-size:12px">18</span></div>
+            <div class="vt"><b style="color:var(--red)">HIGH RISK · do not buy</b><i>Mint + freeze authority live · bundle cluster 6 wallets</i></div>
+          </div>
+        </div>
+        <div class="grid" style="margin-top:10px">
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--red)"></i>Mint auth</div><div class="v" style="color:var(--red)">ACTIVE</div></div>
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--red)"></i>Freeze auth</div><div class="v" style="color:var(--red)">ACTIVE</div></div>
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--red)"></i>Dev holding</div><div class="v num" style="color:var(--red)">34%</div></div>
+          <div class="stat"><div class="k"><i class="dot" style="background:var(--red)"></i>Bundle</div><div class="v" style="color:var(--red)">HIGH</div></div>
+        </div>
+        <div style="font-size:9.5px;color:var(--text3);text-align:center;margin-top:14px">Haptic error pulse fires on HIGH RISK</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="caption">
+  <b>State yang sekarang belum ada / masih kasar:</b> skeleton loader (sekarang cuma spinner + teks "Fetching…") · banner error + retry dengan cache fallback · empty state wallet yang mengajari value (bukan sekadar "Wallet empty? Tap…") · hero merah untuk HIGH RISK dengan angka kunci langsung terlihat.
+</div>
+
+</body>
+</html>

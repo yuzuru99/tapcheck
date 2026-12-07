@@ -1,0 +1,1269 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { secureHeaders } from 'hono/secure-headers';
+import { analyzeMemecoinIntel } from './bundleAnalyzer.js';
+import { CoinGeckoClient } from './coingecko.js';
+import { BASE58_REGEX, parseSolanaInput } from './parser.js';
+import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
+import {
+  SKR_TOKEN_MINT,
+  checkSeekerGenesisToken,
+  getPrimarySkrDomain,
+  getSkrTokenBalance,
+  resolveSkrDomain,
+} from './solana.js';
+import type {
+  ChartPoint,
+  EndpointStatus,
+  FeaturedCategories,
+  FeaturedDiscoveryItem,
+  InspectResponse,
+  MemecoinIntel,
+  RadarCheckResult,
+  RadarRule,
+  RwaSpreadMetrics,
+  TokenSecurityMetrics,
+  WalletHolding,
+  WalletInsightItem,
+  WalletResponse,
+} from './types.js';
+
+export interface WorkerEnv {
+  COINGECKO_API_KEY?: string;
+  COINGECKO_API_TIER?: string;
+  SOLANA_MAINNET_RPC?: string;
+  ALLOWED_ORIGINS?: string;
+  /** Native Cloudflare Rate Limiting binding (wrangler.toml → unsafe.bindings). */
+  RATE_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  /** Optional KV namespace used as a shared rate-limit counter fallback. */
+  RATE_LIMIT_KV?: {
+    get(key: string): Promise<string | null>;
+    put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  };
+}
+
+const COINGECKO_ATTRIBUTION = 'Data powered by CoinGecko API (https://www.coingecko.com)';
+const DEFAULT_MAINNET_RPC = 'https://api.mainnet-beta.solana.com';
+
+// Reuse CoinGeckoClient + TtlCache across warm isolate requests
+let cachedClientKey = '';
+let cachedClient: CoinGeckoClient | null = null;
+
+function getCoinGeckoClient(env: WorkerEnv): CoinGeckoClient {
+  const apiKey = (env.COINGECKO_API_KEY ?? '').trim();
+  const tier = env.COINGECKO_API_TIER === 'demo' ? 'demo' : 'pro';
+  const fingerprint = `${tier}:${apiKey.length}:${apiKey.slice(0, 6)}:${apiKey.slice(-4)}`;
+  if (!cachedClient || cachedClientKey !== fingerprint) {
+    cachedClient = new CoinGeckoClient({ apiKey, tier });
+    cachedClientKey = fingerprint;
+  }
+  return cachedClient;
+}
+
+const app = new Hono<{ Bindings: WorkerEnv }>();
+
+app.use('*', secureHeaders());
+app.use('*', async (c, next) => {
+  const allowed = (c.env.ALLOWED_ORIGINS ?? '*').trim();
+  const originOption =
+    allowed === '*' ? '*' : allowed.split(',').map((s) => s.trim());
+  const corsMiddleware = cors({ origin: originOption });
+  return corsMiddleware(c, next);
+});
+
+// ── Rate limiting ────────────────────────────────────────────────────────────
+// Priority 1: native Cloudflare Rate Limiting binding (`RATE_LIMITER`, see
+//   wrangler.toml) — enforced by the edge across every isolate.
+// Priority 2: KV counter (`RATE_LIMIT_KV`) — shared across isolates, eventually
+//   consistent (KV allows ~1 write/sec/key, so it under-counts bursts).
+// Priority 3: per-isolate memory — local dev only, NOT real production protection.
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 60;
+
+interface KvLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+}
+
+interface RateLimiterBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+async function isRateLimited(env: WorkerEnv, ip: string): Promise<boolean> {
+  const native = env.RATE_LIMITER;
+  if (native && typeof native.limit === 'function') {
+    const res = await native.limit({ key: ip });
+    return !res.success;
+  }
+
+  const kv = env.RATE_LIMIT_KV;
+  if (kv) {
+    const windowKey = Math.floor(Date.now() / RATE_WINDOW_MS).toString();
+    const key = `rl:${windowKey}:${ip}`;
+    try {
+      const current = Number((await kv.get(key)) ?? '0');
+      if (current >= RATE_MAX_REQUESTS) return true;
+      await kv.put(key, String(current + 1), { expirationTtl: 120 });
+      return false;
+    } catch {
+      // KV unavailable → fail open rather than locking users out of the app
+    }
+  }
+
+  const now = Date.now();
+  if (rateBuckets.size > 2_000) {
+    for (const [k, v] of rateBuckets) {
+      if (now > v.resetAt) rateBuckets.delete(k);
+    }
+  }
+  const bucket = rateBuckets.get(ip);
+  if (!bucket || now > bucket.resetAt) {
+    rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return false;
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_MAX_REQUESTS;
+}
+
+app.use('/api/*', async (c, next) => {
+  const ip =
+    c.req.header('cf-connecting-ip') ??
+    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ??
+    'local';
+  if (await isRateLimited(c.env, ip)) {
+    return c.json(
+      {
+        error: 'RATE_LIMITED',
+        message: 'Too many requests. Please wait a moment and try again.',
+      },
+      429
+    );
+  }
+  await next();
+});
+
+function toFiniteNumber(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const n = Number(val);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function asRecord(val: unknown): Record<string, unknown> | null {
+  return val !== null && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null;
+}
+
+function stripSolanaPrefix(id: unknown): string | null {
+  if (typeof id !== 'string') return null;
+  const stripped = id.startsWith('solana_') ? id.slice('solana_'.length) : id;
+  return BASE58_REGEX.test(stripped) ? stripped : null;
+}
+
+function selectDeepestPool(
+  poolsArr: Array<Record<string, unknown>>
+): Record<string, unknown> | null {
+  let best: Record<string, unknown> | null = null;
+  let bestReserve = -1;
+  for (const p of poolsArr) {
+    const rec = asRecord(p);
+    if (!rec) continue;
+    const attr = asRecord(rec.attributes);
+    const reserve = toFiniteNumber(attr?.reserve_in_usd) ?? 0;
+    if (reserve > bestReserve) {
+      bestReserve = reserve;
+      best = rec;
+    }
+  }
+  return best;
+}
+
+function extractPoolPriceForToken(
+  pool: Record<string, unknown> | null,
+  tokenAddress: string
+): number | null {
+  if (!pool) return null;
+  const attr = asRecord(pool.attributes);
+  const direct = toFiniteNumber(attr?.token_price_usd);
+  if (direct !== null) return direct;
+
+  const rel = asRecord(pool.relationships);
+  const baseId = stripSolanaPrefix(asRecord(asRecord(rel?.base_token)?.data)?.id);
+  const quoteId = stripSolanaPrefix(asRecord(asRecord(rel?.quote_token)?.data)?.id);
+  if (quoteId === tokenAddress) {
+    return toFiniteNumber(attr?.quote_token_price_usd);
+  }
+  if (baseId === tokenAddress || baseId === null) {
+    return toFiniteNumber(attr?.base_token_price_usd);
+  }
+  return null;
+}
+
+function parseAuthorityFlag(raw: unknown): boolean | null {
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'string') {
+    const lower = raw.trim().toLowerCase();
+    if (lower === 'yes' || lower === 'true') return true;
+    if (lower === 'no' || lower === 'false' || lower === 'none' || lower === '') return false;
+    if (BASE58_REGEX.test(raw.trim())) return true;
+  }
+  return null;
+}
+
+function extractTokenInspectData(
+  tokenAddress: string,
+  infoRaw: Record<string, unknown> | null,
+  poolsRaw: Record<string, unknown> | null,
+  holdersRaw: Record<string, unknown> | null,
+  tradersRaw: Record<string, unknown> | null,
+  tradesRaw: Record<string, unknown> | null,
+  ohlcvRaw: Record<string, unknown> | null,
+  rwaMarkets: Array<Record<string, unknown>> | null
+): {
+  found: boolean;
+  token: InspectResponse['token'];
+  security: TokenSecurityMetrics;
+  rwa: RwaSpreadMetrics | null;
+  memecoinIntel: MemecoinIntel;
+  chart24h: ChartPoint[];
+} {
+  const infoData = asRecord(infoRaw?.data);
+  const infoAttr = asRecord(infoData?.attributes);
+
+  const poolsArr = Array.isArray(poolsRaw?.data)
+    ? (poolsRaw.data as Array<Record<string, unknown>>)
+    : [];
+  const primaryPool = selectDeepestPool(poolsArr);
+  const primaryPoolAttr = asRecord(primaryPool?.attributes);
+  const primaryPoolRel = asRecord(primaryPool?.relationships);
+  const dexData = asRecord(asRecord(primaryPoolRel?.dex)?.data);
+
+  const found = infoAttr !== null || primaryPool !== null;
+
+  const priceUsd =
+    extractPoolPriceForToken(primaryPool, tokenAddress) ??
+    toFiniteNumber(infoAttr?.price_usd);
+  const priceChangeRec = asRecord(primaryPoolAttr?.price_change_percentage);
+  const priceChange24hPct = toFiniteNumber(priceChangeRec?.h24);
+  const fdvUsd =
+    toFiniteNumber(infoAttr?.fdv_usd) ?? toFiniteNumber(primaryPoolAttr?.fdv_usd);
+
+  const liquidityUsd = toFiniteNumber(primaryPoolAttr?.reserve_in_usd);
+  const totalReserveUsd =
+    toFiniteNumber(infoAttr?.total_reserve_in_usd) ?? liquidityUsd;
+  const volumeRec = asRecord(primaryPoolAttr?.volume_usd);
+  const volume24hUsd = toFiniteNumber(volumeRec?.h24);
+
+  let poolAgeMinutes: number | null = null;
+  if (typeof primaryPoolAttr?.pool_created_at === 'string') {
+    const createdMs = Date.parse(primaryPoolAttr.pool_created_at);
+    if (Number.isFinite(createdMs)) {
+      poolAgeMinutes = Math.max(0, (Date.now() - createdMs) / 60_000);
+    }
+  }
+
+  const mintAuthorityEnabled = parseAuthorityFlag(infoAttr?.mint_authority);
+  const freezeAuthorityEnabled = parseAuthorityFlag(infoAttr?.freeze_authority);
+  const gtScore = toFiniteNumber(infoAttr?.gt_score);
+  const devHoldingPct = toFiniteNumber(infoAttr?.developer_holding_percentage);
+
+  const dist = asRecord(infoAttr?.holders);
+  const holderCount = toFiniteNumber(dist?.count);
+
+  let top10HolderPct: number | null = null;
+  const holdersData = asRecord(holdersRaw?.data);
+  const holdersAttr = asRecord(holdersData?.attributes);
+  const holderList = Array.isArray(holdersAttr?.holders)
+    ? (holdersAttr.holders as Array<Record<string, unknown>>)
+    : [];
+  if (holderList.length > 0) {
+    let sum = 0;
+    for (const h of holderList.slice(0, 10)) {
+      const pct = toFiniteNumber(h.percentage);
+      if (pct !== null) sum += pct;
+    }
+    top10HolderPct = Math.round(sum * 100) / 100;
+  } else {
+    const distPct = asRecord(dist?.distribution_percentage);
+    const top10Str = toFiniteNumber(distPct?.top_10);
+    if (top10Str !== null) top10HolderPct = Math.round(top10Str * 100) / 100;
+  }
+
+  let topTradersSellRatio: number | null = null;
+  let topTradersCount: number | null = null;
+  const tradersData = asRecord(tradersRaw?.data);
+  const tradersAttr = asRecord(tradersData?.attributes);
+  const tradersList = Array.isArray(tradersAttr?.traders)
+    ? (tradersAttr.traders as Array<Record<string, unknown>>)
+    : [];
+  if (tradersList.length > 0) {
+    topTradersCount = tradersList.length;
+    let netSellers = 0;
+    for (const t of tradersList) {
+      const sold = toFiniteNumber(t.total_sell_usd) ?? 0;
+      const bought = toFiniteNumber(t.total_buy_usd) ?? 0;
+      if (sold > bought) netSellers++;
+    }
+    topTradersSellRatio = netSellers / tradersList.length;
+  }
+
+  const ohlcvList = Array.isArray(
+    asRecord(asRecord(ohlcvRaw?.data)?.attributes)?.ohlcv_list
+  )
+    ? (asRecord(asRecord(ohlcvRaw?.data)?.attributes)?.ohlcv_list as Array<unknown[]>)
+    : [];
+  const chart24h: ChartPoint[] = [];
+  for (const row of ohlcvList) {
+    if (Array.isArray(row) && row.length >= 5) {
+      const ts = toFiniteNumber(row[0]);
+      const close = toFiniteNumber(row[4]);
+      if (ts !== null && close !== null) {
+        chart24h.push({ timestamp: ts, price: close });
+      }
+    }
+  }
+  chart24h.sort((a, b) => a.timestamp - b.timestamp);
+
+  const poolNameStr = typeof primaryPoolAttr?.name === 'string' ? primaryPoolAttr.name : '';
+  const inferredSymbol = poolNameStr.includes('/')
+    ? poolNameStr.split('/')[0]?.trim() ?? 'UNKNOWN'
+    : 'UNKNOWN';
+
+  const symbol = typeof infoAttr?.symbol === 'string' ? infoAttr.symbol : inferredSymbol;
+  const name = typeof infoAttr?.name === 'string' ? infoAttr.name : symbol;
+
+  // Guard against ticker-spoofed scam tokens claiming RWA symbols:
+  // Require either an exact Solana contract match on CoinGecko OR verified listing / >= $100k pool LP.
+  const isVerifiedListing =
+    infoAttr?.gt_verified === true ||
+    (typeof infoAttr?.coingecko_coin_id === 'string' && infoAttr.coingecko_coin_id.trim().length > 0);
+  const canMatchRwaBySymbol = isVerifiedListing || (liquidityUsd !== null && liquidityUsd >= 100_000);
+
+  let rwa: RwaSpreadMetrics | null = null;
+  if (Array.isArray(rwaMarkets) && symbol !== 'UNKNOWN') {
+    const symLower = symbol.toLowerCase();
+    const symStripped = symLower.replace(/(x|on|b)$/, '');
+    const matched = rwaMarkets.find((item) => {
+      const itemSym = typeof item.symbol === 'string' ? item.symbol.toLowerCase() : '';
+      const platforms = asRecord(item.platforms);
+      const solAddr = typeof platforms?.solana === 'string' ? platforms.solana : '';
+      if (solAddr === tokenAddress) return true;
+      if (!canMatchRwaBySymbol) return false;
+      return (
+        itemSym.length > 0 &&
+        (itemSym === symLower || (symLower !== symStripped && itemSym === symStripped))
+      );
+    });
+    if (matched) {
+      const tmd = asRecord(matched.tokenized_market_data);
+      const refPrice =
+        toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matched.current_price);
+      const spread = computeSpread(priceUsd, refPrice);
+      rwa = {
+        rwaId: typeof matched.id === 'string' ? matched.id : symLower,
+        assetName: typeof matched.name === 'string' ? matched.name : name,
+        issuer: typeof matched.asset_type === 'string' ? matched.asset_type : null,
+        solanaPoolPriceUsd: priceUsd,
+        referencePriceUsd: refPrice,
+        spreadPct: spread.spreadPct,
+        status: spread.status,
+      };
+    }
+  }
+
+  const tradesList = Array.isArray(tradesRaw?.data)
+    ? (tradesRaw.data as Array<Record<string, unknown>>)
+    : [];
+  const devAddress =
+    typeof infoAttr?.developer_address === 'string' && infoAttr.developer_address.trim()
+      ? infoAttr.developer_address.trim()
+      : null;
+
+  const isEstablishedVerified =
+    isVerifiedListing && (holderCount ?? 0) >= 10_000 && (poolAgeMinutes ?? 0) >= 10_080;
+
+  const memecoinIntel = analyzeMemecoinIntel({
+    holdersList: holderList,
+    tradersList,
+    tradesList,
+    devAddress,
+    devHoldingPct,
+    poolAgeMinutes,
+    isEstablishedVerified,
+    currentPriceUsd: priceUsd,
+  });
+
+  return {
+    found,
+    token: {
+      address: tokenAddress,
+      name,
+      symbol,
+      imageUrl: typeof infoAttr?.image_url === 'string' ? infoAttr.image_url : null,
+      priceUsd,
+      priceChange24hPct,
+      fdvUsd,
+      primaryPoolAddress:
+        typeof primaryPoolAttr?.address === 'string' ? primaryPoolAttr.address : null,
+      primaryDex: typeof dexData?.id === 'string' ? dexData.id : null,
+    },
+    security: {
+      mintAuthorityEnabled,
+      freezeAuthorityEnabled,
+      gtScore,
+      poolAgeMinutes,
+      liquidityUsd,
+      totalReserveUsd,
+      volume24hUsd,
+      holderCount,
+      top10HolderPct,
+      devHoldingPct,
+      topTradersSellRatio,
+      topTradersCount,
+    },
+    rwa,
+    memecoinIntel,
+    chart24h,
+  };
+}
+
+app.get('/', (c) => {
+  return c.html(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TapCheck — Solana Seeker API Proxy</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0B0E14; color: #E6EDF3; max-width: 680px; margin: 48px auto; padding: 0 20px; line-height: 1.6; }
+    h1 { color: #14F195; margin-bottom: 4px; }
+    a { color: #14F195; }
+    code { background: #131823; padding: 2px 6px; border-radius: 6px; border: 1px solid #253047; }
+    .card { background: #131823; border: 1px solid #253047; border-radius: 12px; padding: 16px; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <h1>TapCheck API</h1>
+  <p>Solana Seeker pre-trade safety, RWA fair-price spread, and wallet PnL proxy.</p>
+  <div class="card">
+    <p><strong>Endpoints:</strong></p>
+    <ul>
+      <li><a href="/health">/health</a></li>
+      <li><a href="/api/inspect?q=NVDAx">GET /api/inspect?q=NVDAx</a></li>
+      <li><code>GET /api/wallet/:addressOrSkr</code></li>
+      <li><a href="/api/rwa/featured">GET /api/rwa/featured</a></li>
+      <li><code>POST /api/radar/check</code></li>
+    </ul>
+    <p><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p>
+  </div>
+  <p style="color:#8B949E;font-size:13px;margin-top:24px;">Data powered by <a href="https://www.coingecko.com">CoinGecko API</a>.</p>
+</body>
+</html>`);
+});
+
+app.get('/health', (c) => {
+  const cg = getCoinGeckoClient(c.env);
+  return c.json({
+    ok: true,
+    service: 'tapcheck-backend',
+    runtime: 'cloudflare-workers',
+    coingeckoConfigured: cg.isConfigured(),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/inspect', async (c) => {
+  const rawQuery = c.req.query('q') ?? '';
+  const parsed = parseSolanaInput(rawQuery);
+
+  if (parsed.kind === 'UNKNOWN') {
+    return c.json(
+      {
+        error: 'INVALID_INPUT',
+        message:
+          'Provide a Solana token/pool address, ticker symbol (e.g. NVDAx, BONK), DexScreener/Pump.fun URL, or .skr domain.',
+      },
+      400
+    );
+  }
+
+  const cg = getCoinGeckoClient(c.env);
+  if (!cg.isConfigured()) {
+    return c.json(
+      {
+        error: 'COINGECKO_API_KEY_NOT_CONFIGURED',
+        message: 'Backend proxy is missing COINGECKO_API_KEY secret.',
+      },
+      503
+    );
+  }
+
+  const endpointsUsed: EndpointStatus[] = [];
+  let resolvedAddress = parsed.value;
+  let skrDomain: string | null = null;
+
+  if (parsed.kind === 'SKR_DOMAIN') {
+    skrDomain = parsed.value;
+    const owner = await resolveSkrDomain(parsed.value);
+    if (!owner) {
+      return c.json(
+        {
+          error: 'SKR_DOMAIN_NOT_FOUND',
+          message: `Could not resolve ${parsed.value} on Solana.`,
+        },
+        404
+      );
+    }
+    resolvedAddress = owner;
+  } else if (parsed.kind === 'SEARCH_QUERY') {
+    const searchRes = await cg.searchSolanaPools(parsed.value);
+    endpointsUsed.push(searchRes.status);
+    const searchPools = Array.isArray(searchRes.data?.data)
+      ? (searchRes.data.data as Array<Record<string, unknown>>)
+      : [];
+    const bestPool = selectDeepestPool(searchPools.slice(0, 8));
+    const baseMint = stripSolanaPrefix(
+      asRecord(asRecord(asRecord(bestPool?.relationships)?.base_token)?.data)?.id
+    );
+    if (!baseMint) {
+      return c.json(
+        {
+          error: 'TOKEN_NOT_FOUND',
+          message: `No active Solana DEX pool found matching "${parsed.value}".`,
+        },
+        404
+      );
+    }
+    resolvedAddress = baseMint;
+  }
+
+  let [infoRes, poolsRes] = await Promise.all([
+    cg.getTokenInfo(resolvedAddress),
+    cg.getTokenPools(resolvedAddress),
+  ]);
+
+  const initialPools = Array.isArray(poolsRes.data?.data) ? poolsRes.data.data : [];
+  if (!infoRes.status.ok && initialPools.length === 0) {
+    const poolLookup = await cg.getPoolByAddress(resolvedAddress);
+    endpointsUsed.push(poolLookup.status);
+    const poolData = asRecord(poolLookup.data?.data);
+    const baseMintFromPool = stripSolanaPrefix(
+      asRecord(asRecord(asRecord(poolData?.relationships)?.base_token)?.data)?.id
+    );
+    if (baseMintFromPool) {
+      resolvedAddress = baseMintFromPool;
+      [infoRes, poolsRes] = await Promise.all([
+        cg.getTokenInfo(resolvedAddress),
+        cg.getTokenPools(resolvedAddress),
+      ]);
+    }
+  }
+
+  const [holdersRes, tradersRes, tradesRes, ohlcvRes, rwaRes] = await Promise.all([
+    cg.getTokenTopHolders(resolvedAddress),
+    cg.getTokenTopTraders(resolvedAddress),
+    cg.getTokenTrades(resolvedAddress),
+    cg.getTokenOhlcvHour(resolvedAddress),
+    cg.getRwaMarkets(),
+  ]);
+
+  endpointsUsed.push(
+    infoRes.status,
+    poolsRes.status,
+    holdersRes.status,
+    tradersRes.status,
+    tradesRes.status,
+    ohlcvRes.status,
+    rwaRes.status
+  );
+
+  const extracted = extractTokenInspectData(
+    resolvedAddress,
+    infoRes.data,
+    poolsRes.data,
+    holdersRes.data,
+    tradersRes.data,
+    tradesRes.data,
+    ohlcvRes.data,
+    rwaRes.data
+  );
+
+  if (!extracted.found) {
+    return c.json(
+      {
+        error: 'TOKEN_NOT_FOUND',
+        message:
+          'Address is not a recognized Solana token or active DEX pool (if this is a wallet address, open the Wallet tab).',
+      },
+      404
+    );
+  }
+
+  const assessment = assessToken({
+    tokenAddress: resolvedAddress,
+    security: extracted.security,
+    rwa: extracted.rwa,
+    bundle: extracted.memecoinIntel.bundle,
+  });
+
+  const payload: InspectResponse = {
+    query: parsed,
+    resolvedAddress,
+    skrDomain,
+    token: extracted.token,
+    security: extracted.security,
+    rwa: extracted.rwa,
+    memecoinIntel: extracted.memecoinIntel,
+    assessment,
+    chart24h: extracted.chart24h,
+    endpointsUsed,
+    attribution: COINGECKO_ATTRIBUTION,
+    fetchedAt: new Date().toISOString(),
+  };
+
+  return c.json(payload);
+});
+
+app.get('/api/wallet/:addressOrSkr', async (c) => {
+  const param = c.req.param('addressOrSkr') ?? '';
+  const parsed = parseSolanaInput(param);
+
+  if (parsed.kind !== 'SOLANA_ADDRESS' && parsed.kind !== 'SKR_DOMAIN') {
+    return c.json(
+      {
+        error: 'INVALID_WALLET',
+        message: 'Provide a valid Solana wallet address or .skr domain.',
+      },
+      400
+    );
+  }
+
+  const cg = getCoinGeckoClient(c.env);
+  if (!cg.isConfigured()) {
+    return c.json(
+      {
+        error: 'COINGECKO_API_KEY_NOT_CONFIGURED',
+        message: 'Backend proxy is missing COINGECKO_API_KEY secret.',
+      },
+      503
+    );
+  }
+
+  const rpcUrl = c.env.SOLANA_MAINNET_RPC ?? DEFAULT_MAINNET_RPC;
+  let walletAddress = parsed.value;
+  let skrDomain: string | null = null;
+  if (parsed.kind === 'SKR_DOMAIN') {
+    skrDomain = parsed.value;
+    const owner = await resolveSkrDomain(parsed.value);
+    if (!owner) {
+      return c.json(
+        {
+          error: 'SKR_DOMAIN_NOT_FOUND',
+          message: `Could not resolve ${parsed.value}.`,
+        },
+        404
+      );
+    }
+    walletAddress = owner;
+  }
+
+  const [balancesRes, pnlRes, insightsRes, skrBalance, sgtInfo, primarySkr] =
+    await Promise.all([
+      cg.getWalletBalances(walletAddress),
+      cg.getWalletPnl(walletAddress),
+      cg.getInsights(),
+      getSkrTokenBalance(rpcUrl, walletAddress),
+      checkSeekerGenesisToken(rpcUrl, walletAddress),
+      skrDomain ? Promise.resolve(skrDomain) : getPrimarySkrDomain(walletAddress),
+    ]);
+
+  const endpointsUsed: EndpointStatus[] = [
+    balancesRes.status,
+    pnlRes.status,
+    insightsRes.status,
+  ];
+
+  const balAttrs = asRecord(asRecord(balancesRes.data?.data)?.attributes);
+  const rawHoldings = Array.isArray(balAttrs?.balances)
+    ? (balAttrs.balances as Array<Record<string, unknown>>)
+    : [];
+
+  const pnlAttrs = asRecord(asRecord(pnlRes.data?.data)?.attributes);
+  const pnlMap = new Map<string, { realised: number | null; unrealised: number | null }>();
+  const pnlTokens = Array.isArray(pnlAttrs?.token_stats)
+    ? (pnlAttrs.token_stats as Array<Record<string, unknown>>)
+    : [];
+  for (const t of pnlTokens) {
+    const addr = typeof t.address === 'string' ? t.address : '';
+    if (addr) {
+      pnlMap.set(addr, {
+        realised: toFiniteNumber(t.realized_pnl_usd) ?? toFiniteNumber(t.realised_pnl_usd),
+        unrealised: toFiniteNumber(t.unrealized_pnl_usd) ?? toFiniteNumber(t.unrealised_pnl_usd),
+      });
+    }
+  }
+
+  let computedTotalUsd = 0;
+  const heldCoinIds = new Set<string>();
+  const holdings: WalletHolding[] = [];
+  for (const attr of rawHoldings.slice(0, 40)) {
+    const address =
+      typeof attr.address === 'string'
+        ? attr.address
+        : typeof attr.token_address === 'string'
+          ? attr.token_address
+          : '';
+    const symbol = typeof attr.symbol === 'string' ? attr.symbol : 'TOKEN';
+    const name = typeof attr.name === 'string' ? attr.name : symbol;
+    const coinId = typeof attr.coingecko_coin_id === 'string' ? attr.coingecko_coin_id : null;
+    if (coinId) heldCoinIds.add(coinId);
+    const balance = toFiniteNumber(attr.balance) ?? toFiniteNumber(attr.amount) ?? 0;
+    const valueUsd = toFiniteNumber(attr.value_usd) ?? 0;
+    const priceUsd = toFiniteNumber(attr.price_usd);
+    const priceChange24hPct =
+      toFiniteNumber(attr.h24_price_change_percentage) ??
+      toFiniteNumber(attr.price_change_24h_percentage);
+    const pnl = pnlMap.get(address);
+
+    const isNativeSol = address === '11111111111111111111111111111111';
+    const isTrustedMint = isNativeSol || KNOWN_ISSUER_MANAGED_MINTS.has(address);
+    const isVerifiedRwa = coinId !== null && /[xX]$/.test(symbol) && valueUsd > 0;
+    const riskTag: WalletHolding['riskTag'] = isVerifiedRwa
+      ? 'RWA'
+      : isTrustedMint || (coinId !== null && valueUsd >= 10)
+        ? 'SAFE'
+        : 'WATCH';
+
+    computedTotalUsd += valueUsd;
+    holdings.push({
+      address,
+      symbol,
+      name,
+      imageUrl: typeof attr.image_url === 'string' ? attr.image_url : null,
+      balance,
+      valueUsd,
+      priceUsd,
+      priceChange24hPct,
+      realisedPnlUsd: pnl?.realised ?? null,
+      unrealisedPnlUsd: pnl?.unrealised ?? null,
+      riskTag,
+    });
+  }
+
+  holdings.sort((a, b) => b.valueUsd - a.valueUsd);
+  const totalValueUsd = toFiniteNumber(balAttrs?.total_value_usd) ?? computedTotalUsd;
+
+  const realisedPnlUsd =
+    toFiniteNumber(pnlAttrs?.total_realized_pnl_usd) ??
+    toFiniteNumber(pnlAttrs?.total_realised_pnl_usd);
+  const unrealisedPnlUsd =
+    toFiniteNumber(pnlAttrs?.total_unrealized_pnl_usd) ??
+    toFiniteNumber(pnlAttrs?.total_unrealised_pnl_usd);
+  const totalPnlPct = toFiniteNumber(pnlAttrs?.total_pnl_percentage);
+
+  const rawInsights = Array.isArray(insightsRes.data) ? insightsRes.data : [];
+  const sortedInsights = [...rawInsights].sort((a, b) => {
+    const aIds = Array.isArray(a.related_coin_ids) ? (a.related_coin_ids as string[]) : [];
+    const bIds = Array.isArray(b.related_coin_ids) ? (b.related_coin_ids as string[]) : [];
+    const aMatch = aIds.some((id) => heldCoinIds.has(id)) ? 1 : 0;
+    const bMatch = bIds.some((id) => heldCoinIds.has(id)) ? 1 : 0;
+    return bMatch - aMatch;
+  });
+  const insights: WalletInsightItem[] = sortedInsights.slice(0, 4).map((item, idx) => ({
+    id: typeof item.id === 'string' ? item.id : `insight-${idx}`,
+    title: typeof item.title === 'string' ? item.title : 'Market Insight',
+    summary:
+      typeof item.description === 'string'
+        ? item.description
+        : typeof item.summary === 'string'
+          ? item.summary
+          : '',
+    coinId:
+      Array.isArray(item.related_coin_ids) && typeof item.related_coin_ids[0] === 'string'
+        ? item.related_coin_ids[0]
+        : null,
+    publishedAt:
+      typeof item.posted_at === 'string'
+        ? item.posted_at
+        : typeof item.published_at === 'string'
+          ? item.published_at
+          : null,
+  }));
+
+  const response: WalletResponse = {
+    address: walletAddress,
+    skrDomain: primarySkr,
+    seeker: {
+      hasGenesisToken: sgtInfo.hasGenesisToken,
+      sgtMintAddress: sgtInfo.sgtMintAddress,
+      skrBalance,
+      skrMint: SKR_TOKEN_MINT,
+    },
+    portfolio: {
+      totalValueUsd: Math.round(totalValueUsd * 100) / 100,
+      realisedPnlUsd,
+      unrealisedPnlUsd,
+      totalPnlPct,
+    },
+    holdings,
+    insights,
+    endpointsUsed,
+    attribution: COINGECKO_ATTRIBUTION,
+    fetchedAt: new Date().toISOString(),
+  };
+
+  return c.json(response);
+});
+
+const VERIFIED_SOLANA_RWAS: Array<{ symbol: string; name: string; mint: string }> = [
+  { symbol: 'NVDAx', name: 'Nvidia xStock', mint: 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh' },
+  { symbol: 'TSLAx', name: 'Tesla xStock', mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB' },
+  { symbol: 'SPYx', name: 'S&P 500 ETF xStock', mint: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W' },
+  { symbol: 'QQQx', name: 'Nasdaq-100 ETF xStock', mint: 'Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ' },
+  { symbol: 'CRCLx', name: 'Circle xStock', mint: 'XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1' },
+  { symbol: 'GOOGLx', name: 'Alphabet xStock', mint: 'XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN' },
+  { symbol: 'HOODx', name: 'Robinhood xStock', mint: 'XsvNBAYkrDRNhA7wPHQfX3ZUXZyZLdnCQDfHZ56bzpg' },
+  { symbol: 'METAx', name: 'Meta Platforms xStock', mint: 'Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu' },
+  { symbol: 'MSTRx', name: 'MicroStrategy xStock', mint: 'XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ' },
+  { symbol: 'GLDx', name: 'Gold ETF xStock', mint: 'Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re' },
+  { symbol: 'AMZNx', name: 'Amazon xStock', mint: 'Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg' },
+  { symbol: 'MSFTx', name: 'Microsoft xStock', mint: 'XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX' },
+  { symbol: 'AAPLx', name: 'Apple xStock', mint: 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp' },
+  { symbol: 'COINx', name: 'Coinbase xStock', mint: 'Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu' },
+  { symbol: 'PAXG', name: 'PAX Gold (Solana)', mint: '8C9eVFUMvLQNFx3m9S9Fn5fHSMFjsyX17mawN7AWXegs' },
+];
+
+const RWA_MINT_SET = new Set(VERIFIED_SOLANA_RWAS.map((r) => r.mint));
+const PAGE_SIZE = 10;
+
+function extractMemesFromPools(
+  rawTrending: Array<Record<string, unknown>>,
+  limit: number
+): FeaturedDiscoveryItem[] {
+  const out: FeaturedDiscoveryItem[] = [];
+  const seen = new Set<string>();
+  for (const p of rawTrending) {
+    const attr = asRecord(p.attributes);
+    const rel = asRecord(p.relationships);
+    const baseMint = stripSolanaPrefix(asRecord(asRecord(rel?.base_token)?.data)?.id);
+    const poolName = typeof attr?.name === 'string' ? attr.name : 'Pool';
+    const baseSym = poolName.split('/')[0]?.trim() ?? 'MEME';
+    if (
+      !baseMint ||
+      seen.has(baseMint) ||
+      RWA_MINT_SET.has(baseMint) ||
+      KNOWN_ISSUER_MANAGED_MINTS.has(baseMint) ||
+      baseSym === 'SOL' ||
+      baseSym === 'USDC' ||
+      baseSym === 'USDT'
+    ) {
+      continue;
+    }
+    seen.add(baseMint);
+    out.push({
+      kind: 'TRENDING_MEME',
+      symbol: baseSym,
+      name: poolName,
+      query: baseMint,
+      priceUsd: toFiniteNumber(attr?.base_token_price_usd),
+      change24hPct: toFiniteNumber(asRecord(attr?.price_change_percentage)?.h24),
+      liquidityOrVolumeUsd: toFiniteNumber(attr?.reserve_in_usd),
+      imageUrl: null,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function extractVettedFromPools(
+  rawPools: Array<Record<string, unknown>>,
+  limit: number
+): FeaturedDiscoveryItem[] {
+  const out: FeaturedDiscoveryItem[] = [];
+  const seen = new Set<string>();
+  for (const p of rawPools) {
+    const attr = asRecord(p.attributes);
+    const rel = asRecord(p.relationships);
+    const baseMint = stripSolanaPrefix(asRecord(asRecord(rel?.base_token)?.data)?.id);
+    if (!baseMint || seen.has(baseMint) || RWA_MINT_SET.has(baseMint)) continue;
+    seen.add(baseMint);
+    const poolName = typeof attr?.name === 'string' ? attr.name : 'Pool';
+    const baseSym = poolName.split('/')[0]?.trim() ?? 'TOKEN';
+    out.push({
+      kind: 'VETTED_POOL',
+      symbol: baseSym,
+      name: poolName,
+      query: baseMint,
+      priceUsd: toFiniteNumber(attr?.base_token_price_usd),
+      change24hPct: toFiniteNumber(asRecord(attr?.price_change_percentage)?.h24),
+      liquidityOrVolumeUsd: toFiniteNumber(attr?.reserve_in_usd),
+      imageUrl: null,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+async function fetchRwaPage(
+  cg: CoinGeckoClient,
+  page: number
+): Promise<{
+  items: FeaturedDiscoveryItem[];
+  hasMore: boolean;
+  statuses: EndpointStatus[];
+}> {
+  const start = (page - 1) * PAGE_SIZE;
+  const slice = VERIFIED_SOLANA_RWAS.slice(start, start + PAGE_SIZE);
+  if (slice.length === 0) {
+    return { items: [], hasMore: false, statuses: [] };
+  }
+  const [rwaTokensRes, rwaMarketsRes] = await Promise.all([
+    cg.getMultiTokens(slice.map((r) => r.mint)),
+    cg.getRwaMarkets(),
+  ]);
+  const rawRwaTokens = Array.isArray(rwaTokensRes.data?.data)
+    ? (rwaTokensRes.data.data as Array<Record<string, unknown>>)
+    : [];
+  const rwaByMint = new Map<string, Record<string, unknown>>();
+  for (const t of rawRwaTokens) {
+    const attr = asRecord(t.attributes);
+    const addr = typeof attr?.address === 'string' ? attr.address : '';
+    if (addr && attr) rwaByMint.set(addr, attr);
+  }
+  const rwaRefChangeBySym = new Map<string, number>();
+  for (const r of rwaMarketsRes.data ?? []) {
+    const s = typeof r.symbol === 'string' ? r.symbol.toLowerCase() : '';
+    const chg = toFiniteNumber(asRecord(r.tokenized_market_data)?.price_change_percentage_24h);
+    if (s && chg !== null) rwaRefChangeBySym.set(s, chg);
+  }
+  const items: FeaturedDiscoveryItem[] = slice.map((meta) => {
+    const attr = rwaByMint.get(meta.mint);
+    const strippedSym = meta.symbol.toLowerCase().replace(/x$/, '');
+    const change24hPct =
+      toFiniteNumber(asRecord(attr?.price_change_percentage)?.h24) ??
+      rwaRefChangeBySym.get(strippedSym) ??
+      null;
+    return {
+      kind: 'RWA',
+      symbol: meta.symbol,
+      name: meta.name,
+      query: meta.mint,
+      priceUsd: toFiniteNumber(attr?.price_usd),
+      change24hPct,
+      liquidityOrVolumeUsd: toFiniteNumber(attr?.total_reserve_in_usd),
+      imageUrl: typeof attr?.image_url === 'string' ? attr.image_url : null,
+    };
+  });
+  return {
+    items,
+    hasMore: start + PAGE_SIZE < VERIFIED_SOLANA_RWAS.length,
+    statuses: [rwaTokensRes.status, rwaMarketsRes.status],
+  };
+}
+
+app.get('/api/discover', async (c) => {
+  const category = (c.req.query('category') ?? 'memes').toLowerCase();
+  const pageRaw = Number(c.req.query('page') ?? 1);
+  const page = Number.isFinite(pageRaw) ? Math.max(1, Math.min(10, Math.floor(pageRaw))) : 1;
+
+  const cg = getCoinGeckoClient(c.env);
+  if (!cg.isConfigured()) {
+    return c.json(
+      {
+        error: 'COINGECKO_API_KEY_NOT_CONFIGURED',
+        message: 'Backend proxy is missing COINGECKO_API_KEY secret.',
+      },
+      503
+    );
+  }
+
+  if (category === 'rwa') {
+    const res = await fetchRwaPage(cg, page);
+    return c.json({
+      category: 'rwa',
+      page,
+      items: res.items,
+      hasMore: res.hasMore,
+      endpointsUsed: res.statuses,
+      attribution: COINGECKO_ATTRIBUTION,
+      fetchedAt: new Date().toISOString(),
+    });
+  }
+
+  if (category === 'vetted') {
+    const poolsRes = await cg.getVettedSolanaPools(page);
+    const raw = Array.isArray(poolsRes.data?.data)
+      ? (poolsRes.data.data as Array<Record<string, unknown>>)
+      : [];
+    const items = extractVettedFromPools(raw, PAGE_SIZE);
+    return c.json({
+      category: 'vetted',
+      page,
+      items,
+      hasMore: raw.length >= PAGE_SIZE && page < 5,
+      endpointsUsed: [poolsRes.status],
+      attribution: COINGECKO_ATTRIBUTION,
+      fetchedAt: new Date().toISOString(),
+    });
+  }
+
+  // default: memes
+  const trendingRes = await cg.getTrendingSolanaPools(page);
+  const raw = Array.isArray(trendingRes.data?.data)
+    ? (trendingRes.data.data as Array<Record<string, unknown>>)
+    : [];
+  const items = extractMemesFromPools(raw, PAGE_SIZE);
+  return c.json({
+    category: 'memes',
+    page,
+    items,
+    hasMore: raw.length >= PAGE_SIZE && page < 5,
+    endpointsUsed: [trendingRes.status],
+    attribution: COINGECKO_ATTRIBUTION,
+    fetchedAt: new Date().toISOString(),
+  });
+});
+
+app.get('/api/rwa/featured', async (c) => {
+  const cg = getCoinGeckoClient(c.env);
+  if (!cg.isConfigured()) {
+    return c.json(
+      {
+        error: 'COINGECKO_API_KEY_NOT_CONFIGURED',
+        message: 'Backend proxy is missing COINGECKO_API_KEY secret.',
+      },
+      503
+    );
+  }
+
+  const [rwaPage, poolsRes, trendingRes] = await Promise.all([
+    fetchRwaPage(cg, 1),
+    cg.getVettedSolanaPools(1),
+    cg.getTrendingSolanaPools(1),
+  ]);
+
+  const rawTrending = Array.isArray(trendingRes.data?.data)
+    ? (trendingRes.data.data as Array<Record<string, unknown>>)
+    : [];
+  const rawPools = Array.isArray(poolsRes.data?.data)
+    ? (poolsRes.data.data as Array<Record<string, unknown>>)
+    : [];
+
+  const trendingMemes = extractMemesFromPools(rawTrending, PAGE_SIZE);
+  const tokenizedRwas = rwaPage.items;
+  const vettedPools = extractVettedFromPools(rawPools, PAGE_SIZE);
+
+  const categories: FeaturedCategories = {
+    trendingMemes,
+    tokenizedRwas,
+    vettedPools,
+  };
+
+  return c.json({
+    categories,
+    hasMore: {
+      memes: rawTrending.length >= PAGE_SIZE,
+      rwa: rwaPage.hasMore,
+      vetted: rawPools.length >= PAGE_SIZE,
+    },
+    items: [...trendingMemes, ...tokenizedRwas, ...vettedPools],
+    endpointsUsed: [...rwaPage.statuses, poolsRes.status, trendingRes.status],
+    attribution: COINGECKO_ATTRIBUTION,
+    fetchedAt: new Date().toISOString(),
+  });
+});
+
+const ALLOWED_RULE_TYPES = new Set([
+  'LP_DROP_PCT',
+  'PRICE_BELOW',
+  'PRICE_ABOVE',
+  'RWA_SPREAD_BELOW',
+]);
+
+app.post('/api/radar/check', async (c) => {
+  const body = asRecord(await c.req.json().catch(() => null));
+  const rulesRaw = Array.isArray(body?.rules) ? (body.rules as RadarRule[]) : [];
+
+  if (rulesRaw.length === 0 || rulesRaw.length > 25) {
+    return c.json(
+      {
+        error: 'INVALID_RULES',
+        message: 'Provide between 1 and 25 radar rules.',
+      },
+      400
+    );
+  }
+
+  for (const r of rulesRaw) {
+    if (
+      !r ||
+      typeof r.id !== 'string' ||
+      typeof r.tokenAddress !== 'string' ||
+      !BASE58_REGEX.test(r.tokenAddress) ||
+      typeof r.symbol !== 'string' ||
+      !ALLOWED_RULE_TYPES.has(r.type) ||
+      typeof r.threshold !== 'number' ||
+      !Number.isFinite(r.threshold)
+    ) {
+      return c.json(
+        {
+          error: 'INVALID_RULE_FORMAT',
+          message: 'One or more radar rules contain invalid tokenAddress, type, or threshold.',
+        },
+        400
+      );
+    }
+  }
+
+  const cg = getCoinGeckoClient(c.env);
+  if (!cg.isConfigured()) {
+    return c.json(
+      {
+        error: 'COINGECKO_API_KEY_NOT_CONFIGURED',
+        message: 'Backend proxy is missing COINGECKO_API_KEY secret.',
+      },
+      503
+    );
+  }
+
+  const checkedAt = new Date().toISOString();
+  const rwaMarketsRes = await cg.getRwaMarkets();
+
+  const results: RadarCheckResult[] = await Promise.all(
+    rulesRaw.map(async (rule) => {
+      const poolsRes = await cg.getTokenPools(rule.tokenAddress);
+      const poolsArr = Array.isArray(poolsRes.data?.data)
+        ? (poolsRes.data.data as Array<Record<string, unknown>>)
+        : [];
+      const bestPool = selectDeepestPool(poolsArr);
+      const attr = asRecord(bestPool?.attributes);
+      const currentPrice = extractPoolPriceForToken(bestPool, rule.tokenAddress);
+      const currentLp = toFiniteNumber(attr?.reserve_in_usd);
+
+      if (rule.type === 'PRICE_BELOW') {
+        const triggered = currentPrice !== null && currentPrice <= rule.threshold;
+        return {
+          ruleId: rule.id,
+          tokenAddress: rule.tokenAddress,
+          symbol: rule.symbol,
+          triggered,
+          currentValue: currentPrice,
+          message:
+            currentPrice === null
+              ? `${rule.symbol}: price unavailable`
+              : triggered
+                ? `${rule.symbol} hit $${currentPrice.toFixed(4)} (<= $${rule.threshold})`
+                : `${rule.symbol} at $${currentPrice.toFixed(4)} (target <= $${rule.threshold})`,
+          checkedAt,
+        };
+      }
+
+      if (rule.type === 'PRICE_ABOVE') {
+        const triggered = currentPrice !== null && currentPrice >= rule.threshold;
+        return {
+          ruleId: rule.id,
+          tokenAddress: rule.tokenAddress,
+          symbol: rule.symbol,
+          triggered,
+          currentValue: currentPrice,
+          message:
+            currentPrice === null
+              ? `${rule.symbol}: price unavailable`
+              : triggered
+                ? `${rule.symbol} broke above $${currentPrice.toFixed(4)} (>= $${rule.threshold})`
+                : `${rule.symbol} at $${currentPrice.toFixed(4)} (target >= $${rule.threshold})`,
+          checkedAt,
+        };
+      }
+
+      if (rule.type === 'LP_DROP_PCT') {
+        const baseLp = toFiniteNumber(rule.baselineLiquidityUsd);
+        if (currentLp === null || baseLp === null || baseLp <= 0) {
+          return {
+            ruleId: rule.id,
+            tokenAddress: rule.tokenAddress,
+            symbol: rule.symbol,
+            triggered: false,
+            currentValue: currentLp,
+            message: `${rule.symbol}: waiting for baseline liquidity`,
+            checkedAt,
+          };
+        }
+        const dropPct = ((baseLp - currentLp) / baseLp) * 100;
+        const triggered = dropPct >= rule.threshold;
+        return {
+          ruleId: rule.id,
+          tokenAddress: rule.tokenAddress,
+          symbol: rule.symbol,
+          triggered,
+          currentValue: Math.round(dropPct * 100) / 100,
+          message: triggered
+            ? `ALERT: ${rule.symbol} liquidity dropped ${dropPct.toFixed(1)}% (now $${Math.round(currentLp).toLocaleString()})`
+            : `${rule.symbol} LP stable ($${Math.round(currentLp).toLocaleString()})`,
+          checkedAt,
+        };
+      }
+
+      const matchedRwa = (rwaMarketsRes.data ?? []).find((m) => {
+        const s = typeof m.symbol === 'string' ? m.symbol.toLowerCase() : '';
+        const ruleSym = rule.symbol.toLowerCase();
+        const ruleStripped = ruleSym.replace(/(x|on|b)$/, '');
+        return s.length > 0 && (s === ruleSym || (ruleSym !== ruleStripped && s === ruleStripped));
+      });
+      const tmd = asRecord(matchedRwa?.tokenized_market_data);
+      const refPrice =
+        toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matchedRwa?.current_price);
+      const { spreadPct } = computeSpread(currentPrice, refPrice);
+      const triggered = spreadPct !== null && spreadPct <= rule.threshold;
+      return {
+        ruleId: rule.id,
+        tokenAddress: rule.tokenAddress,
+        symbol: rule.symbol,
+        triggered,
+        currentValue: spreadPct,
+        message:
+          spreadPct === null
+            ? `${rule.symbol}: reference spread unavailable`
+            : triggered
+              ? `${rule.symbol} spread is now ${spreadPct}% (<= ${rule.threshold}%)`
+              : `${rule.symbol} spread at ${spreadPct}% (waiting for <= ${rule.threshold}%)`,
+        checkedAt,
+      };
+    })
+  );
+
+  return c.json({
+    results,
+    attribution: COINGECKO_ATTRIBUTION,
+    checkedAt,
+  });
+});
+
+// Solana dApp Store required legal pages
+app.get('/privacy', (c) => {
+  return c.html(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TapCheck Privacy Policy</title></head>
+<body style="font-family:system-ui;max-width:720px;margin:40px auto;padding:0 16px;background:#0B0E14;color:#E6EDF3">
+<h1>TapCheck Privacy Policy</h1>
+<p>TapCheck does not collect private keys, seed phrases, or personal identity data. Wallet signing is performed exclusively inside your device's Mobile Wallet Adapter / Seed Vault Wallet.</p>
+<p>Public Solana addresses and token contract addresses you inspect are sent to the TapCheck proxy solely to fetch public market, liquidity, and PnL data from CoinGecko API and Solana RPC.</p>
+<p>Watchlist rules are stored locally on your device.</p>
+</body></html>`);
+});
+
+app.get('/terms', (c) => {
+  return c.html(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TapCheck Terms of Service</title></head>
+<body style="font-family:system-ui;max-width:720px;margin:40px auto;padding:0 16px;background:#0B0E14;color:#E6EDF3">
+<h1>TapCheck Terms of Service</h1>
+<p>TapCheck provides informational onchain safety metrics, RWA spread estimates, and wallet analytics powered by CoinGecko API data. Risk scores and verdicts are computed by TapCheck and are not financial advice or official CoinGecko ratings.</p>
+<p>You are solely responsible for verifying any transaction before signing it in your wallet.</p>
+</body></html>`);
+});
+
+export default app;

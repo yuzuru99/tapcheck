@@ -1,0 +1,5 @@
+# Local Cloudflare Workers secrets for `npm run dev` (never commit .dev.vars!)
+COINGECKO_API_KEY=your_coingecko_pro_or_analyst_api_key_here
+COINGECKO_API_TIER=pro
+SOLANA_MAINNET_RPC=https://api.mainnet-beta.solana.com
+ALLOWED_ORIGINS=*

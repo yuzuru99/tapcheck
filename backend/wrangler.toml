@@ -1,0 +1,37 @@
+name = "tapcheck-api"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "public"
+
+[vars]
+COINGECKO_API_TIER = "pro"
+SOLANA_MAINNET_RPC = "https://api.mainnet-beta.solana.com"
+ALLOWED_ORIGINS = "*"
+
+# ── Rate limiting ────────────────────────────────────────────────────────────
+# API dilindungi per-IP (60 req/menit) dalam 3 tingkat, dipilih otomatis oleh
+# src/worker.ts:
+#   1. RATE_LIMITER  — binding native Cloudflare Rate Limiting (paling akurat)
+#   2. RATE_LIMIT_KV — counter KV bersama (eventually consistent)
+#   3. in-memory     — fallback per-isolate, khusus dev
+#
+# Aktifkan tier 1: buka komentar blok di bawah lalu deploy.
+#
+# [[unsafe.bindings]]
+# name = "RATE_LIMITER"
+# type = "ratelimit"
+# namespace_id = "1001"
+# simple = { limit = 60, period = 60 }
+#
+# Atau tier 2: buat KV namespace lalu tempel id-nya.
+#   npx wrangler kv namespace create TAPCHECK_RATE_LIMIT
+#
+# [[kv_namespaces]]
+# binding = "RATE_LIMIT_KV"
+# id = "<paste-namespace-id>"
+
+
+# Deploy to Cloudflare Pages (*.pages.dev):
+#   npx wrangler pages project create tapcheck-api --production-branch main
+#   npx wrangler pages secret put COINGECKO_API_KEY --project-name tapcheck-api
+#   npm run deploy
+# For local development, copy .dev.vars.example to .dev.vars and run `npm run dev`

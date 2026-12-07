@@ -1,0 +1,106 @@
+import React from 'react'
+import { StyleSheet, Text, View } from 'react-native'
+import { theme } from '@/constants/theme'
+
+interface SparklineChartProps {
+  points: Array<{ timestamp: number; price: number }>
+  positive?: boolean
+}
+
+export function SparklineChart({ points, positive = true }: SparklineChartProps) {
+  if (points.length < 2) {
+    return (
+      <View style={styles.emptyBox}>
+        <Text style={styles.emptyText}>24H OHLCV chart unavailable for this token</Text>
+      </View>
+    )
+  }
+
+  const prices = points.map((p) => p.price)
+  const min = Math.min(...prices)
+  const max = Math.max(...prices)
+  const span = max - min || 1
+  const barColor = positive ? theme.emerald : theme.red
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.headerRow}>
+        <Text style={styles.label}>24H Price Trend</Text>
+        <Text style={styles.range}>
+          L ${min.toPrecision(4)} • H ${max.toPrecision(4)}
+        </Text>
+      </View>
+      <View style={styles.barsRow}>
+        {points.slice(-24).map((pt, idx) => {
+          const ratio = (pt.price - min) / span
+          const heightPct = Math.max(12, Math.round(ratio * 100))
+          return (
+            <View key={`${pt.timestamp}-${idx}`} style={styles.barWrap}>
+              <View
+                style={[
+                  styles.bar,
+                  {
+                    height: `${heightPct}%`,
+                    backgroundColor: barColor,
+                    opacity: 0.35 + (idx / Math.max(1, points.length)) * 0.65,
+                  },
+                ]}
+              />
+            </View>
+          )
+        })}
+      </View>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  container: {
+    backgroundColor: theme.surfaceElevated,
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  label: {
+    color: theme.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  range: {
+    color: theme.textMuted,
+    fontSize: 11,
+  },
+  barsRow: {
+    height: 76,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 3,
+  },
+  barWrap: {
+    flex: 1,
+    height: '100%',
+    justifyContent: 'flex-end',
+  },
+  bar: {
+    width: '100%',
+    borderRadius: 3,
+  },
+  emptyBox: {
+    backgroundColor: theme.surfaceElevated,
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: theme.border,
+    alignItems: 'center',
+  },
+  emptyText: {
+    color: theme.textMuted,
+    fontSize: 12,
+  },
+})

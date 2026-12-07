@@ -1,0 +1,22 @@
+{
+  "name": "tapcheck-backend",
+  "version": "1.0.0",
+  "description": "TapCheck Cloudflare Pages Functions backend proxy for CoinGecko Analyst API, Solana onchain safety & RWA fair-price spread engine, and Seeker (.skr / SGT) verification.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler pages dev public --port 3001",
+    "deploy": "wrangler pages deploy public --project-name tapcheck-api",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test dist/tests/*.test.js"
+  },
+  "dependencies": {
+    "hono": "^4.7.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "wrangler": "^4.171.0"
+  }
+}
