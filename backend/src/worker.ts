@@ -8,6 +8,7 @@ import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEn
 import {
   SKR_TOKEN_MINT,
   checkSeekerGenesisToken,
+  getMintAuthorityFlags,
   getPrimarySkrDomain,
   getSkrTokenBalance,
   resolveSkrDomain,
@@ -564,12 +565,16 @@ app.get('/api/inspect', async (c) => {
     }
   }
 
-  const [holdersRes, tradersRes, tradesRes, ohlcvRes, rwaRes] = await Promise.all([
+  const rpcUrl = c.env.SOLANA_MAINNET_RPC ?? DEFAULT_MAINNET_RPC;
+  const [holdersRes, tradersRes, tradesRes, ohlcvRes, rwaRes, authorityRes] = await Promise.all([
     cg.getTokenTopHolders(resolvedAddress),
     cg.getTokenTopTraders(resolvedAddress),
     cg.getTokenTrades(resolvedAddress),
     cg.getTokenOhlcvHour(resolvedAddress),
     cg.getRwaMarkets(),
+    // Chain is authoritative for mint/freeze authority; CoinGecko omits it for
+    // many mints (Token-2022, fresh pools), which showed up as "Unknown".
+    getMintAuthorityFlags(rpcUrl, resolvedAddress),
   ]);
 
   endpointsUsed.push(
@@ -602,6 +607,14 @@ app.get('/api/inspect', async (c) => {
       },
       404
     );
+  }
+
+  // Chain read wins when available; keep the CoinGecko value only if RPC failed.
+  if (authorityRes.mintAuthorityEnabled !== null) {
+    extracted.security.mintAuthorityEnabled = authorityRes.mintAuthorityEnabled;
+  }
+  if (authorityRes.freezeAuthorityEnabled !== null) {
+    extracted.security.freezeAuthorityEnabled = authorityRes.freezeAuthorityEnabled;
   }
 
   const assessment = assessToken({

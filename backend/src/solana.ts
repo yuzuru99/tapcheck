@@ -1,6 +1,9 @@
 export const SKR_TOKEN_MINT = 'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3';
 export const SGT_GROUP_ADDRESS = 'GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te';
 const TOKEN_2022_PROGRAM_ID = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+const LEGACY_TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+/** Both SPL Token programs — a mint account may be owned by either. */
+const SPL_TOKEN_PROGRAMS = new Set([LEGACY_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]);
 
 interface RpcResponse<T> {
   result?: T;
@@ -24,6 +27,48 @@ async function rpcCall<T>(rpcUrl: string, method: string, params: unknown[]): Pr
   } catch {
     return null;
   }
+}
+
+/**
+ * Reads the mint / freeze authority from the mint account itself.
+ *
+ * CoinGecko's token info often omits `mint_authority` / `freeze_authority`
+ * (especially for Token-2022 mints and freshly indexed pools), which used to
+ * surface as "Unknown" in the app. The chain is the source of truth: a missing
+ * authority in the parsed mint account means the authority was revoked.
+ */
+export async function getMintAuthorityFlags(
+  rpcUrl: string,
+  mintAddress: string
+): Promise<{ mintAuthorityEnabled: boolean | null; freezeAuthorityEnabled: boolean | null }> {
+  const result = await rpcCall<{
+    value?: {
+      owner?: string;
+      data?: {
+        parsed?: {
+          info?: { mintAuthority?: string | null; freezeAuthority?: string | null };
+        };
+      };
+    } | null;
+  }>(rpcUrl, 'getAccountInfo', [mintAddress, { encoding: 'jsonParsed' }]);
+
+  const account = result?.value;
+  // Not a token mint (system account, pool, wallet) — leave the caller's value.
+  if (!account?.owner || !SPL_TOKEN_PROGRAMS.has(account.owner)) {
+    return { mintAuthorityEnabled: null, freezeAuthorityEnabled: null };
+  }
+
+  const info = account.data?.parsed?.info;
+  // Only mint accounts carry `decimals`; token accounts (ATAs, pool vaults) and
+  // Token-2022 group accounts do not — report "unknown" instead of a false read.
+  if (!info || typeof (info as { decimals?: number }).decimals !== "number") {
+    return { mintAuthorityEnabled: null, freezeAuthorityEnabled: null };
+  }
+
+  return {
+    mintAuthorityEnabled: info.mintAuthority != null,
+    freezeAuthorityEnabled: info.freezeAuthority != null,
+  };
 }
 
 export async function getSkrTokenBalance(rpcUrl: string, walletAddress: string): Promise<number> {
