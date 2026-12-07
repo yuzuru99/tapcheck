@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native'
 import { SparklineChart } from '@/components/sparkline-chart'
+import { ArrowRight, ChevronLeft, ClipboardPaste, RefreshCw, Search } from 'lucide-react-native'
 import { Segmented } from '@/components/ui/segmented'
 import { ScoreRing } from '@/components/ui/score-ring'
 import { Skeleton, SkeletonRow } from '@/components/ui/skeleton'
@@ -445,45 +446,63 @@ export function CheckTab({
         />
       }
     >
-      <View style={styles.searchRow}>
-        <TextInput
-          placeholder="Ticker (NVDAx), CA, Pool URL, or .skr"
-          placeholderTextColor={theme.textMuted}
-          value={input}
-          onChangeText={setInput}
-          onSubmitEditing={() => void runInspect(input)}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.input}
-        />
-        <Pressable style={styles.goBtn} onPress={() => void runInspect(input)}>
-          <Text style={styles.goBtnText}>Check</Text>
-        </Pressable>
-      </View>
-
-      {clipboardCandidate && clipboardCandidate !== input ? (
-        <Pressable
-          style={styles.clipboardPill}
-          onPress={() => void runInspect(clipboardCandidate)}
-        >
-          <Text style={styles.clipboardText}>
-            Clipboard detected: {clipboardCandidate.slice(0, 14)}... • Tap to Inspect
+      {!result ? (
+        <View style={styles.hero}>
+          <View style={styles.heroGlow} pointerEvents="none" />
+          <Text style={styles.heroKicker}>PRE-TRADE SAFETY</Text>
+          <Text style={styles.heroTitle}>Check before you tap</Text>
+          <Text style={styles.heroSub}>
+            Long-tail bundle & authority model · RWA fair-price spread
           </Text>
-        </Pressable>
+
+          <View style={styles.searchBox}>
+            <Search size={16} color={theme.textDisabled} strokeWidth={2.4} />
+            <TextInput
+              placeholder="Ticker, CA, pool URL or .skr"
+              placeholderTextColor={theme.textMuted}
+              value={input}
+              onChangeText={setInput}
+              onSubmitEditing={() => void runInspect(input)}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.searchInput}
+            />
+            <Pressable
+              style={({ pressed }) => [styles.checkBtn, pressed && { opacity: 0.85 }]}
+              onPress={() => void runInspect(input)}
+              accessibilityRole="button"
+              accessibilityLabel="Run safety check"
+            >
+              <Text style={styles.checkBtnText}>Check</Text>
+              <ArrowRight size={14} color={theme.inkOnAccent} strokeWidth={2.8} />
+            </Pressable>
+          </View>
+
+          {clipboardCandidate && clipboardCandidate !== input ? (
+            <Pressable style={styles.clipboardCallout} onPress={() => void runInspect(clipboardCandidate)}>
+              <ClipboardPaste size={14} color={theme.emerald} strokeWidth={2.4} />
+              <Text style={styles.clipboardText} numberOfLines={1}>
+                Clipboard: {clipboardCandidate.slice(0, 16)}… — tap to inspect
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
 
-      <View style={styles.presetRow}>
-        {PRESETS.map((p) => (
-          <Pressable
-            key={p.value}
-            style={styles.presetChip}
-            onPress={() => void runInspect(p.value)}
-          >
-            <TagPill label={p.tag} tone={p.tone} />
-            <Text style={styles.presetText}>{p.label}</Text>
-          </Pressable>
-        ))}
-      </View>
+      {!result ? (
+        <View style={styles.presetRow}>
+          {PRESETS.map((p) => (
+            <Pressable
+              key={p.value}
+              style={styles.presetChip}
+              onPress={() => void runInspect(p.value)}
+            >
+              <TagPill label={p.tag} tone={p.tone} />
+              <Text style={styles.presetText}>{p.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
 
       {recentChecked.length > 0 && !result ? (
         <View style={styles.recentWrap}>
@@ -533,16 +552,26 @@ export function CheckTab({
         <View style={styles.card}>
           <View style={styles.cardTopBar}>
             <Pressable
+              style={styles.backChip}
+              accessibilityRole="button"
+              accessibilityLabel="Back to home categories"
               onPress={() => {
                 setResult(null)
                 setError(null)
                 setInput('')
               }}
             >
-              <Text style={styles.backText}>← Back to Home Categories</Text>
+              <ChevronLeft size={14} color={theme.textMuted} strokeWidth={2.6} />
+              <Text style={styles.backText}>Categories</Text>
             </Pressable>
-            <Pressable onPress={() => void handleManualRefresh()}>
-              <Text style={styles.backText}>↻ Refresh Token</Text>
+            <Pressable
+              style={styles.backChip}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh token"
+              onPress={() => void handleManualRefresh()}
+            >
+              <Text style={styles.backText}>Refresh</Text>
+              <RefreshCw size={12} color={theme.textMuted} strokeWidth={2.6} />
             </Pressable>
           </View>
 
@@ -551,40 +580,35 @@ export function CheckTab({
               symbol={result.token.symbol}
               tone={result.assessment.mode === 'RWA_FAIR_PRICE' ? 'purple' : 'amber'}
             />
-            <View style={{ flex: 1, gap: 3 }}>
+            <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
               <View style={styles.badgeWrapRow}>
-                <Text style={styles.tokenName}>
-                  {result.token.symbol} • {result.token.name}
+                <Text style={styles.tokenSymbol} numberOfLines={1}>
+                  {result.token.symbol}
                 </Text>
                 <TagPill
-                  label={
-                    result.assessment.mode === 'RWA_FAIR_PRICE'
-                      ? 'RWA / VERIFIED'
-                      : 'MEME / LONG-TAIL'
-                  }
+                  label={result.assessment.mode === 'RWA_FAIR_PRICE' ? 'RWA' : 'LONG-TAIL'}
                   tone={result.assessment.mode === 'RWA_FAIR_PRICE' ? 'purple' : 'amber'}
                 />
               </View>
-              <Text style={styles.muted}>
-                Pool Age {formatAge(result.security.poolAgeMinutes)} •{' '}
+              <Text style={styles.tokenSub} numberOfLines={1}>
+                {result.token.name} · {formatAge(result.security.poolAgeMinutes)} ·{' '}
                 {result.token.primaryDex ?? 'Solana DEX'}
                 {result.security.holderCount !== null
-                  ? ` • ${Math.round(result.security.holderCount).toLocaleString()} holders`
+                  ? ` · ${Math.round(result.security.holderCount).toLocaleString()} holders`
                   : ''}
               </Text>
             </View>
-            <View style={{ alignItems: 'flex-end', gap: 2 }}>
+            <View style={{ alignItems: 'flex-end', gap: 3 }}>
               <Text style={styles.priceText}>{formatUsd(result.token.priceUsd)}</Text>
               {result.token.priceChange24hPct !== null ? (
                 <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '700',
-                    color: result.token.priceChange24hPct >= 0 ? theme.emerald : theme.red,
-                  }}
+                  style={[
+                    styles.changeTag,
+                    { color: result.token.priceChange24hPct >= 0 ? theme.emerald : theme.red },
+                  ]}
                 >
-                  {result.token.priceChange24hPct >= 0 ? '+' : ''}
-                  {result.token.priceChange24hPct.toFixed(2)}%
+                  {result.token.priceChange24hPct >= 0 ? '▲' : '▼'}{' '}
+                  {Math.abs(result.token.priceChange24hPct).toFixed(2)}%
                 </Text>
               ) : null}
             </View>
@@ -784,28 +808,15 @@ export function CheckTab({
                 />
               </View>
 
-              <View style={styles.intelTabs}>
-                {(['bundle', 'smart', 'holders'] as const).map((k) => {
-                  const active = intelTab === k
-                  const label =
-                    k === 'bundle'
-                      ? 'Bundle & Dev'
-                      : k === 'smart'
-                        ? `Smart (${result.memecoinIntel?.smartWallets.length ?? 0})`
-                        : `Holders (${result.memecoinIntel?.topHolders.length ?? 0})`
-                  return (
-                    <Pressable
-                      key={k}
-                      style={[styles.intelTabBtn, active && styles.intelTabBtnActive]}
-                      onPress={() => setIntelTab(k)}
-                    >
-                      <Text style={[styles.intelTabText, active && { color: theme.emerald }]}>
-                        {label}
-                      </Text>
-                    </Pressable>
-                  )
-                })}
-              </View>
+              <Segmented
+                items={[
+                  { key: 'bundle' as const, label: 'Bundle' },
+                  { key: 'smart' as const, label: `Smart ${result.memecoinIntel?.smartWallets.length ?? 0}` },
+                  { key: 'holders' as const, label: `Holders ${result.memecoinIntel?.topHolders.length ?? 0}` },
+                ]}
+                value={intelTab}
+                onChange={setIntelTab}
+              />
 
               {intelTab === 'bundle' ? (
                 <View style={{ gap: 8 }}>
@@ -1115,6 +1126,7 @@ export function CheckTab({
                 return (
                   <TokenRow
                     key={`${item.query}-${idx}`}
+                    rank={idx + 1}
                     symbol={item.symbol}
                     meta={`${item.name}${item.liquidityOrVolumeUsd !== null ? ` · LP ${formatUsd(item.liquidityOrVolumeUsd)}` : ''}`}
                     price={formatUsd(item.priceUsd)}
@@ -1167,6 +1179,79 @@ function MetricCell({
 
 const styles = StyleSheet.create({
   scroll: { padding: 16, gap: 12, paddingBottom: 32 },
+  hero: {
+    backgroundColor: theme.surface,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 16,
+    overflow: 'hidden',
+  },
+  heroGlow: {
+    position: 'absolute',
+    top: -70,
+    right: -50,
+    width: 190,
+    height: 190,
+    borderRadius: 95,
+    backgroundColor: 'rgba(61,220,151,0.10)',
+  },
+  heroKicker: {
+    color: theme.emerald,
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+  },
+  heroTitle: {
+    color: theme.text,
+    fontSize: 21,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+    marginTop: 5,
+  },
+  heroSub: { color: theme.textMuted, fontSize: 11.5, marginTop: 4, lineHeight: 16 },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: theme.bgSoft,
+    borderColor: theme.borderStrong,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingLeft: 12,
+    paddingRight: 5,
+    height: 48,
+    marginTop: 14,
+  },
+  searchInput: {
+    flex: 1,
+    color: theme.text,
+    fontSize: 13.5,
+    paddingVertical: 0,
+    backgroundColor: 'transparent',
+  },
+  checkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: theme.emerald,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 38,
+  },
+  checkBtnText: { color: theme.inkOnAccent, fontWeight: '800', fontSize: 13 },
+  clipboardCallout: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: theme.emeraldBg,
+    borderWidth: 1,
+    borderColor: theme.emeraldBorder,
+  },
   searchRow: { flexDirection: 'row', gap: 8 },
   input: {
     flex: 1,
@@ -1250,7 +1335,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingBottom: 2,
   },
-  backText: { color: theme.emerald, fontSize: 12, fontWeight: '700' },
+  backText: { color: theme.textMuted, fontSize: 11.5, fontWeight: '700' },
+  backChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: theme.bgSoft,
+    borderWidth: 1,
+    borderColor: theme.borderSoft,
+  },
   centerBox: { padding: 32, alignItems: 'center', gap: 10 },
   card: {
     backgroundColor: theme.surface,
@@ -1263,7 +1359,10 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 16, fontWeight: '700' },
   tokenHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
   tokenName: { color: theme.text, fontSize: 16, fontWeight: '800' },
-  priceText: { color: theme.text, fontSize: 17, fontWeight: '800' },
+  tokenSymbol: { color: theme.text, fontSize: 17.5, fontWeight: '900', letterSpacing: -0.3, flexShrink: 1 },
+  tokenSub: { color: theme.textDisabled, fontSize: 11, fontWeight: '600' },
+  changeTag: { fontSize: 11.5, fontWeight: '800' },
+  priceText: { color: theme.text, fontSize: 18, fontWeight: '900', letterSpacing: -0.3 },
   utilityRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   utilityBtn: {
     backgroundColor: theme.surfaceElevated,

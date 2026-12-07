@@ -16,6 +16,8 @@ interface TokenRowProps {
   tone?: Tone
   /** Optional badge text next to the symbol (e.g. "safe"). */
   badge?: string
+  /** Optional list position, shown muted on the left. */
+  rank?: number
   /** Normalised series for the mini chart (values are scaled internally). */
   spark?: number[]
   onPress: () => void
@@ -30,6 +32,7 @@ export function TokenRow({
   score,
   tone = 'emerald',
   badge,
+  rank,
   spark,
   onPress,
 }: TokenRowProps) {
@@ -55,6 +58,8 @@ export function TokenRow({
       accessibilityLabel={`${symbol}${score != null ? `, risk score ${Math.round(score)} of 100` : ''}`}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.bgSoft }]}
     >
+      {rank != null ? <Text style={styles.rank}>{rank}</Text> : null}
+
       <View style={[styles.avatar, tone === 'neutral' && { backgroundColor: theme.surfaceRaised }]}>
         <Text style={[styles.avatarText, { color: avatarFg }]}>
           {initial}
@@ -136,6 +141,13 @@ const styles = StyleSheet.create({
   },
   avatarText: { fontSize: typeScale.body, fontWeight: '800' },
   mid: { flex: 1, minWidth: 0 },
+  rank: {
+    color: theme.textDisabled,
+    fontSize: typeScale.micro,
+    fontWeight: '800',
+    width: 14,
+    textAlign: 'center',
+  },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   symbol: { color: theme.text, fontSize: typeScale.label, fontWeight: '800', flexShrink: 1 },
   meta: { color: theme.textDisabled, fontSize: typeScale.micro, fontWeight: '600', marginTop: 3 },
