@@ -25,6 +25,18 @@ export class CoinGeckoClient {
     return this.apiKey.length > 0 && !this.apiKey.startsWith('your_coingecko_');
   }
 
+  /**
+   * Spaces outgoing calls so a burst (e.g. categories for 15 wallet holdings)
+   * does not trip the upstream rate limit and silently degrade classifications.
+   */
+  private nextSlotAt = 0;
+  private async throttle(): Promise<void> {
+    const now = Date.now();
+    const wait = Math.max(0, this.nextSlotAt - now);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    this.nextSlotAt = Math.max(now, this.nextSlotAt) + 120;
+  }
+
   async getJson<T>(
     path: string,
     ttlMs: number
@@ -50,24 +62,33 @@ export class CoinGeckoClient {
     }
 
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12_000);
-      const res = await fetch(`${this.baseUrl}${path}`, {
-        headers: {
-          accept: 'application/json',
-          [this.headerName]: this.apiKey,
-        },
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
+      let res: Response | null = null;
+      // Retry with backoff on rate-limit / transient upstream errors: a single
+      // 429 used to drop a token's categories and silently misclassify the asset.
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await this.throttle();
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12_000);
+        res = await fetch(`${this.baseUrl}${path}`, {
+          headers: {
+            accept: 'application/json',
+            [this.headerName]: this.apiKey,
+          },
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timeout));
 
-      if (!res.ok) {
+        const retryable = res.status === 429 || res.status >= 500;
+        if (res.ok || !retryable || attempt === 2) break;
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1) + Math.round(Math.random() * 200)));
+      }
+
+      if (!res || !res.ok) {
         return {
           data: null,
           status: {
             endpoint: path,
             ok: false,
-            note: `HTTP ${res.status}`,
+            note: `HTTP ${res ? res.status : 'no_response'}`,
           },
         };
       }

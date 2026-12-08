@@ -29,13 +29,24 @@ test('DEX / DeFi coins are tagged DEFI', () => {
   assert.equal(tag, 'DEFI');
 });
 
-test('indexed coins with no matching class stay TRACKED', () => {
+test('oracle / infra tokens are DEFI, not long-tail', () => {
   const tag = classifyHolding({
     address: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3',
     symbol: 'PYTH',
     coinId: 'pyth-network',
     valueUsd: 90,
     categories: ['Oracle', 'Solana Ecosystem'],
+  });
+  assert.equal(tag, 'DEFI');
+});
+
+test('indexed coin with unrelated categories stays TRACKED', () => {
+  const tag = classifyHolding({
+    address: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3',
+    symbol: 'PYTH',
+    coinId: 'pyth-network',
+    valueUsd: 90,
+    categories: ['Solana Ecosystem'],
   });
   assert.equal(tag, 'TRACKED');
 });

@@ -5,7 +5,7 @@ import { analyzeMemecoinIntel } from './bundleAnalyzer.js';
 import { CoinGeckoClient } from './coingecko.js';
 import { BASE58_REGEX, parseSolanaInput } from './parser.js';
 import { classifyHolding, NATIVE_SOL_ADDRESS } from './holdings.js';
-import { selectSearchPool } from './search.js';
+import { chooseIndexedMint, rankPools } from './search.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
 import {
   SKR_TOKEN_MINT,
@@ -529,10 +529,41 @@ app.get('/api/inspect', async (c) => {
     const searchPools = Array.isArray(searchRes.data?.data)
       ? (searchRes.data.data as Array<Record<string, unknown>>)
       : [];
-    const bestPool = selectSearchPool(searchPools.slice(0, 20), parsed.value);
-    const baseMint = stripSolanaPrefix(
-      asRecord(asRecord(asRecord(bestPool?.relationships)?.base_token)?.data)?.id
-    );
+    // Tickers are squatted (vanity mints, fake deep pools), so candidate mints
+    // are checked against CoinGecko's index in one batched call and the indexed
+    // token with the largest market cap wins.
+    const ranked = rankPools(searchPools.slice(0, 20), parsed.value);
+    const candidateMints = ranked
+      .map((p) => {
+        const id = asRecord(asRecord(asRecord(p.relationships)?.base_token)?.data)?.id;
+        return typeof id === 'string' ? id.replace(/^solana_/, '') : '';
+      })
+      .filter(Boolean)
+      .slice(0, 8);
+    const metaByMint = new Map<string, { symbol: string | null; coinId: string | null; fdvUsd: number | null }>();
+    if (candidateMints.length > 0) {
+      const multiRes = await cg.getMultiTokens([...new Set(candidateMints)]);
+      endpointsUsed.push(multiRes.status);
+      const list = Array.isArray(multiRes.data?.data)
+        ? (multiRes.data.data as Array<Record<string, unknown>>)
+        : [];
+      for (const item of list) {
+        const attr = asRecord(item.attributes);
+        const addr = typeof attr?.address === 'string' ? attr.address : '';
+        if (!addr) continue;
+        metaByMint.set(addr, {
+          symbol: typeof attr?.symbol === 'string' ? attr.symbol : null,
+          coinId: typeof attr?.coingecko_coin_id === 'string' ? attr.coingecko_coin_id : null,
+          fdvUsd: toFiniteNumber(attr?.fdv_usd),
+        });
+      }
+    }
+
+    const baseMint =
+      chooseIndexedMint(ranked, metaByMint, parsed.value) ??
+      stripSolanaPrefix(
+        asRecord(asRecord(asRecord(ranked[0]?.relationships)?.base_token)?.data)?.id
+      );
     if (!baseMint) {
       return c.json(
         {
@@ -642,6 +673,9 @@ app.get('/api/inspect', async (c) => {
     rwa: extracted.rwa,
     bundle: extracted.memecoinIntel.bundle,
     categories: tokenCategories,
+    tokenSymbol: extracted.token.symbol,
+    tokenName: extracted.token.name,
+    priceUsd: extracted.token.priceUsd,
   });
 
   const payload: InspectResponse = {
@@ -809,13 +843,17 @@ app.get('/api/wallet/:addressOrSkr', async (c) => {
   }
 
   // Meme vs other indexed tokens comes from CoinGecko categories (cached 24 h).
+  // Capped at 15 lookups per request and run 5 at a time so a 40-holding wallet
+  // cannot trip the upstream rate limit; the rest fall back to symbol/price
+  // heuristics instead of being guessed.
   const uniqueCoinIds = [...new Set(holdings.map((h) => coinIdByAddress.get(h.address)).filter(Boolean))] as string[];
   const categoriesByCoinId = new Map<string, string[]>();
-  for (let i = 0; i < uniqueCoinIds.length; i += 6) {
-    const chunk = uniqueCoinIds.slice(i, i + 6);
+  const lookupOrder = uniqueCoinIds.slice(0, 15);
+  for (let i = 0; i < lookupOrder.length; i += 5) {
+    const chunk = lookupOrder.slice(i, i + 5);
     const fetched = await Promise.all(chunk.map((id) => cg.getCoinCategories(id)));
     fetched.forEach((res, idx) => {
-      const cats = Array.isArray(res.data?.categories) ? res.data?.categories : null;
+      const cats = Array.isArray(res.data?.categories) ? res.data.categories : null;
       if (cats) categoriesByCoinId.set(chunk[idx], cats);
     });
   }
@@ -825,8 +863,10 @@ app.get('/api/wallet/:addressOrSkr', async (c) => {
     holding.riskTag = classifyHolding({
       address: holding.address,
       symbol: holding.symbol,
+      name: holding.name,
       coinId,
       valueUsd: holding.valueUsd,
+      priceUsd: holding.priceUsd,
       categories: coinId ? (categoriesByCoinId.get(coinId) ?? null) : null,
     });
   }

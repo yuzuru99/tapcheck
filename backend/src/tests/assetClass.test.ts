@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { deriveAssetClass } from '../assetClass.js';
+
+test('categories win and are matched case-insensitively', () => {
+  assert.equal(deriveAssetClass({ categories: ['Stablecoins'] }), 'STABLE');
+  assert.equal(deriveAssetClass({ categories: ['Liquid Staking Tokens'] }), 'LST');
+  assert.equal(deriveAssetClass({ categories: ['Wrapped Tokens'] }), 'WRAPPED');
+  assert.equal(deriveAssetClass({ categories: ['Tokenized Stocks'] }), 'RWA');
+  assert.equal(deriveAssetClass({ categories: ['Meme'] }), 'MEME');
+  assert.equal(deriveAssetClass({ categories: ['Decentralized Exchange (DEX)'] }), 'DEFI');
+});
+
+test('symbol conventions classify tokens CoinGecko never categorised', () => {
+  // New stables / LSTs / xStocks should not need a code change.
+  assert.equal(deriveAssetClass({ symbol: 'PYUSD' }), 'STABLE');
+  assert.equal(deriveAssetClass({ symbol: 'USDe' }), 'STABLE');
+  assert.equal(deriveAssetClass({ symbol: 'mSOL' }), 'LST');
+  assert.equal(deriveAssetClass({ symbol: 'JitoSOL' }), 'LST');
+  assert.equal(deriveAssetClass({ symbol: 'wSOL' }), 'WRAPPED');
+  assert.equal(deriveAssetClass({ symbol: 'NVDAx' }), 'RWA');
+});
+
+test('price peg marks an old $1 pool as a stablecoin', () => {
+  assert.equal(
+    deriveAssetClass({ symbol: 'ZZZ', priceUsd: 1.0004, poolAgeMinutes: 60 * 24 * 90 }),
+    'STABLE'
+  );
+});
+
+test('a $1 memecoin launched yesterday is not a stablecoin', () => {
+  assert.equal(
+    deriveAssetClass({ symbol: 'ZZZ', priceUsd: 1.01, poolAgeMinutes: 60 * 5 }),
+    'UNKNOWN'
+  );
+});
+
+test('unknown assets stay unknown instead of defaulting to meme', () => {
+  assert.equal(deriveAssetClass({ symbol: 'FOOBAR', priceUsd: 0.0042 }), 'UNKNOWN');
+  assert.equal(deriveAssetClass({}), 'UNKNOWN');
+});
+
+test('SOL and ETH themselves are not liquid staking tokens', () => {
+  assert.equal(deriveAssetClass({ symbol: 'SOL' }), 'UNKNOWN');
+  assert.equal(deriveAssetClass({ symbol: 'ETH' }), 'UNKNOWN');
+});

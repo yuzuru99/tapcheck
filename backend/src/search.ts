@@ -17,26 +17,71 @@ export function poolBaseSymbol(pool: PoolLike | null): string | null {
   return base ? base : null;
 }
 
-/**
- * Picks the search hit that best answers a ticker query.
- *
- * Sorting purely by pool depth picks JupUSD when you search "JUP", because the
- * JUP/USD pair holds far more liquidity than JUP/SOL. Exact base-symbol match
- * wins first, then a prefix match, and only then pool depth.
- */
-export function selectSearchPool<T extends PoolLike>(pools: T[], query: string): T | null {
-  if (pools.length === 0) return null;
+export interface TokenMeta {
+  symbol?: string | null;
+  coinId?: string | null;
+  fdvUsd?: number | null;
+}
 
+function rankOf(pool: PoolLike, wanted: string): number {
+  const symbol = poolBaseSymbol(pool)?.toLowerCase() ?? '';
+  if (symbol === wanted) return 3;
+  if (symbol.startsWith(wanted) || wanted.startsWith(symbol)) return 2;
+  return 1;
+}
+
+/** Pools sorted: exact base-symbol match first, then prefix, then depth. */
+export function rankPools<T extends PoolLike>(pools: T[], query: string): T[] {
   const wanted = query.trim().toLowerCase();
   const reserveOf = (p: PoolLike) => toFiniteNumber(asRecord(p.attributes)?.reserve_in_usd) ?? 0;
+  return [...pools]
+    .map((pool) => ({ pool, rank: rankOf(pool, wanted), reserve: reserveOf(pool) }))
+    .sort((a, b) => (b.rank !== a.rank ? b.rank - a.rank : b.reserve - a.reserve))
+    .map((entry) => entry.pool);
+}
 
-  const ranked = pools.map((pool) => {
-    const symbol = poolBaseSymbol(pool)?.toLowerCase() ?? '';
-    const rank =
-      symbol === wanted ? 3 : symbol.startsWith(wanted) || wanted.startsWith(symbol) ? 2 : 1;
-    return { pool, rank, reserve: reserveOf(pool) };
-  });
+/** First ranked pool — kept for callers that only need a pool. */
+export function selectSearchPool<T extends PoolLike>(pools: T[], query: string): T | null {
+  const ranked = rankPools(pools, query);
+  return ranked.length > 0 ? ranked[0] : null;
+}
 
-  ranked.sort((a, b) => (b.rank !== a.rank ? b.rank - a.rank : b.reserve - a.reserve));
-  return ranked[0].pool;
+/**
+ * Picks the mint to inspect when several pools share a ticker.
+ *
+ * Tickers are squatted: impostor mints use vanity addresses and deep fake
+ * pools, so pool depth alone is not trustworthy. The CoinGecko-indexed mint
+ * with the largest market cap wins; unindexed mints are the fallback only when
+ * nothing else matches.
+ */
+export function chooseIndexedMint(
+  rankedPools: PoolLike[],
+  metaByMint: Map<string, TokenMeta>,
+  query: string
+): string | null {
+  const wanted = query.trim().toLowerCase();
+  const seen = new Set<string>();
+  let best: { mint: string; score: number; fdv: number } | null = null;
+
+  for (const pool of rankedPools) {
+    const rel = asRecord(pool.relationships) as Record<string, unknown> | null;
+    const baseData = asRecord(asRecord(rel?.base_token)?.data);
+    const rawId = typeof baseData?.id === 'string' ? baseData.id : '';
+    const mint = rawId.replace(/^solana_/, '');
+    if (!mint || seen.has(mint)) continue;
+    seen.add(mint);
+
+    const meta = metaByMint.get(mint);
+    const symbol = (meta?.symbol ?? poolBaseSymbol(pool) ?? '').toLowerCase();
+    const symbolMatch = symbol === wanted ? 2 : symbol.startsWith(wanted) ? 1 : 0;
+    const indexed = meta?.coinId ? 2 : 0;
+    const fdv = typeof meta?.fdvUsd === 'number' && Number.isFinite(meta.fdvUsd) ? meta.fdvUsd : 0;
+    const score = symbolMatch * 10 + indexed;
+
+    if (!best || score > best.score || (score === best.score && fdv > best.fdv)) {
+      best = { mint, score, fdv };
+    }
+  }
+
+  return best?.mint ?? null;
 }

@@ -1,4 +1,4 @@
-import { assetClassFromCategories } from './assetClass.js';
+import { deriveAssetClass, isIssuerBackedClass } from './assetClass.js';
 import type {
   BundleSignalSummary,
   RiskAssessment,
@@ -58,17 +58,37 @@ export function assessToken(params: {
   bundle?: BundleSignalSummary | null;
   /** CoinGecko categories for this token, when we have them. */
   categories?: string[] | null;
+  /** Symbol/name/price let us classify tokens CoinGecko hasn't categorised. */
+  tokenSymbol?: string | null;
+  tokenName?: string | null;
+  priceUsd?: number | null;
 }): RiskAssessment {
-  const { tokenAddress, security, rwa, bundle = null, categories = null } = params;
+  const {
+    tokenAddress,
+    security,
+    rwa,
+    bundle = null,
+    categories = null,
+    tokenSymbol = null,
+    tokenName = null,
+    priceUsd = null,
+  } = params;
   const isIssuerManaged = KNOWN_ISSUER_MANAGED_MINTS.has(tokenAddress);
   const isRwa = rwa !== null;
-  const assetClass = assetClassFromCategories(categories);
-  // Stablecoins and liquid-staking tokens keep their authority keys on purpose;
+  const assetClass = deriveAssetClass({
+    categories,
+    symbol: tokenSymbol,
+    name: tokenName,
+    priceUsd,
+    poolAgeMinutes: security.poolAgeMinutes,
+  });
+  // Stablecoins, LSTs and wrapped assets keep their authority keys on purpose;
   // scoring them with the memecoin model produced absurd "HIGH RISK" verdicts.
-  const isIssuerBacked = assetClass === 'STABLE' || assetClass === 'LST';
+  const isIssuerBacked = isIssuerBackedClass(assetClass);
+  const isTokenisedEquity = assetClass === 'RWA';
 
   // MODE A: RWA / Tokenized Stock or Verified Issuer-Managed Asset
-  if (isRwa || isIssuerManaged || isIssuerBacked) {
+  if (isRwa || isIssuerManaged || isIssuerBacked || isTokenisedEquity) {
     let score = 92;
     const reasons: string[] = [];
 
@@ -95,6 +115,10 @@ export function assessToken(params: {
         reasons.push('Recognised as a stablecoin (CoinGecko category) — mint/freeze authority is expected.');
       } else if (assetClass === 'LST') {
         reasons.push('Recognised as a liquid-staking token (CoinGecko category) — issuer-managed supply.');
+      } else if (assetClass === 'WRAPPED') {
+        reasons.push('Recognised as a wrapped/bridged asset — supply is issuer-managed.');
+      } else if (assetClass === 'RWA') {
+        reasons.push('Recognised as tokenised equity (xStock-style symbol) — issuer-managed supply.');
       } else {
         reasons.push('Verified major or issuer-managed Solana asset.');
       }
@@ -207,6 +231,12 @@ export function assessToken(params: {
     score -= 8;
     reasons.push(
       'Elevated same-block multi-wallet buy or holder-cluster signal detected.'
+    );
+  }
+
+  if (assetClass === 'UNKNOWN') {
+    reasons.push(
+      'No CoinGecko classification for this mint — verdict reflects on-chain checks and market data only.'
     );
   }
 

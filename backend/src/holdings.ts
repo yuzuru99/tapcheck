@@ -1,4 +1,4 @@
-import { assetClassFromCategories, type AssetClass } from './assetClass.js';
+import { deriveAssetClass, isIssuerBackedClass, type AssetClass } from './assetClass.js';
 import { KNOWN_ISSUER_MANAGED_MINTS } from './riskEngine.js';
 
 /**
@@ -14,14 +14,16 @@ import { KNOWN_ISSUER_MANAGED_MINTS } from './riskEngine.js';
 export type HoldingRiskTag = 'SAFE' | 'RWA' | 'MEME' | 'DEFI' | 'TRACKED' | 'WATCH';
 
 export type { AssetClass };
-export { assetClassFromCategories };
 
 export interface HoldingClassificationInput {
   address: string;
   symbol: string;
+  name?: string | null;
   /** CoinGecko coin id when known (onchain payload or the multi-token lookup). */
   coinId: string | null;
   valueUsd: number;
+  priceUsd?: number | null;
+  poolAgeMinutes?: number | null;
   /** Category names from /coins/{id}, when we managed to fetch them. */
   categories: string[] | null;
 }
@@ -35,30 +37,35 @@ export function isIssuerManaged(address: string): boolean {
 }
 
 export function isMemeCategory(categories: string[] | null): boolean {
-  return assetClassFromCategories(categories) === 'MEME';
+  return deriveAssetClass({ categories }) === 'MEME';
 }
 
 export function isIssuerBackedCategories(categories: string[] | null): boolean {
-  const cls = assetClassFromCategories(categories);
-  return cls === 'STABLE' || cls === 'LST';
+  return isIssuerBackedClass(deriveAssetClass({ categories }));
 }
 
 export function classifyHolding(input: HoldingClassificationInput): HoldingRiskTag {
-  const { address, symbol, coinId, valueUsd, categories } = input;
+  const { address, symbol, name, coinId, valueUsd, priceUsd, poolAgeMinutes, categories } = input;
 
-  // Tokenised equity: issuer-backed claim on a real stock. Checked before the
-  // issuer list because RWAs use their own xStocks issuer set.
-  if (coinId !== null && /[xX]$/.test(symbol) && valueUsd > 0) return 'RWA';
+  // Class comes from categories first, then symbol conventions (xStock, USD,
+  // JitoSOL-style) and finally the price peg, so new assets need no hardcoded
+  // mint entry.
+  const assetClass = deriveAssetClass({ categories, symbol, name, priceUsd, poolAgeMinutes });
 
-  // Issuer-managed instruments: native SOL, stables, LSTs, wSOL/SKR.
-  if (isIssuerManaged(address) || isIssuerBackedCategories(categories)) return 'SAFE';
+  // Tokenised equity: issuer-backed claim on a real stock.
+  if (assetClass === 'RWA' && valueUsd > 0) return 'RWA';
 
-  if (coinId === null) return 'WATCH';
+  // Issuer-managed instruments: native SOL, stables, LSTs, wrapped, wSOL/SKR.
+  if (isIssuerManaged(address) || isIssuerBackedClass(assetClass)) return 'SAFE';
 
-  const assetClass = assetClassFromCategories(categories);
-  if (assetClass === 'MEME') return 'MEME';
-  if (assetClass === 'DEFI') return 'DEFI';
-  if (assetClass === 'RWA') return 'RWA';
-
-  return 'TRACKED';
+  switch (assetClass) {
+    case 'MEME':
+      return 'MEME';
+    case 'DEFI':
+      return 'DEFI';
+    case 'RWA':
+      return 'RWA';
+    default:
+      return coinId === null ? 'WATCH' : 'TRACKED';
+  }
 }
