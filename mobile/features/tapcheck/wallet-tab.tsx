@@ -21,6 +21,8 @@ import { SkeletonRow } from '@/components/ui/skeleton'
 import { LogOut, PenLine, UserSearch, Wallet as WalletIcon } from 'lucide-react-native'
 import { useNetwork } from '@/features/network/use-network'
 import { fetchWalletSentinel, type WalletResponse } from '@/services/tapcheck-api'
+import { loadPnlHistory, recordPnlSnapshot, toChartSeries, type PnlSnapshot } from '@/services/pnl-history'
+import { SparklineChart } from '@/components/sparkline-chart'
 
 type HoldingTag = WalletResponse['holdings'][number]['riskTag']
 
@@ -77,6 +79,7 @@ export function WalletTab({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [walletData, setWalletData] = useState<WalletResponse | null>(null)
+  const [pnlHistory, setPnlHistory] = useState<PnlSnapshot[]>([])
   const [signStatus, setSignStatus] = useState<string | null>(null)
   const [txSignature, setTxSignature] = useState<string | null>(null)
 
@@ -92,6 +95,14 @@ export function WalletTab({
     Boolean(account?.address) &&
     activeAddress === account?.address
 
+  useEffect(() => {
+    if (!activeAddress) {
+      setPnlHistory([])
+      return
+    }
+    void loadPnlHistory(activeAddress).then(setPnlHistory)
+  }, [activeAddress])
+
   const loadWallet = useCallback(async () => {
     if (!activeAddress) {
       setWalletData(null)
@@ -105,6 +116,12 @@ export function WalletTab({
     try {
       const res = await fetchWalletSentinel(activeAddress)
       setWalletData(res)
+      // CoinGecko only serves current PnL, so the trend is snapshotted locally.
+      void recordPnlSnapshot(activeAddress, {
+        totalValueUsd: res.portfolio.totalValueUsd,
+        realisedPnlUsd: res.portfolio.realisedPnlUsd,
+        unrealisedPnlUsd: res.portfolio.unrealisedPnlUsd,
+      }).then(setPnlHistory)
       if (isOwnConnectedWallet) {
         onSgtStatusChange(res.seeker.hasGenesisToken)
       }
@@ -382,6 +399,20 @@ export function WalletTab({
                 </Text>
               </View>
             </View>
+
+            {(() => {
+              const series = toChartSeries(pnlHistory)
+              if (series.length < 2) return null
+              return (
+                <View style={{ marginTop: 10 }}>
+                  <SparklineChart
+                    points={series}
+                    positive={series[series.length - 1].price >= series[0].price}
+                    label="Portfolio value (this device)"
+                  />
+                </View>
+              )
+            })()}
           </View>
 
           <View style={styles.card}>
