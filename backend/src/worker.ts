@@ -8,6 +8,7 @@ import { classifyHolding, NATIVE_SOL_ADDRESS } from './holdings.js';
 import { probeAmountRaw, probeSellRoute } from './jupiter.js';
 import { isEmptyMarket, parseMarketSnapshot } from './marketData.js';
 import { parseOhlcvRows, tailHours } from './chart.js';
+import { evaluateRadarRule, type RadarRuleLike } from './alertRules.js';
 import { buildTelemetryRecord, type TelemetryInput } from './telemetryRecord.js';
 import { chooseIndexedMint, rankPools } from './search.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
@@ -1322,97 +1323,37 @@ app.post('/api/radar/check', async (c) => {
         ? (poolsRes.data.data as Array<Record<string, unknown>>)
         : [];
       const bestPool = selectDeepestPool(poolsArr);
-      const attr = asRecord(bestPool?.attributes);
       const currentPrice = extractPoolPriceForToken(bestPool, rule.tokenAddress);
-      const currentLp = toFiniteNumber(attr?.reserve_in_usd);
+      const currentLp = toFiniteNumber(asRecord(bestPool?.attributes)?.reserve_in_usd);
 
-      if (rule.type === 'PRICE_BELOW') {
-        const triggered = currentPrice !== null && currentPrice <= rule.threshold;
-        return {
-          ruleId: rule.id,
-          tokenAddress: rule.tokenAddress,
-          symbol: rule.symbol,
-          triggered,
-          currentValue: currentPrice,
-          message:
-            currentPrice === null
-              ? `${rule.symbol}: price unavailable`
-              : triggered
-                ? `${rule.symbol} hit $${currentPrice.toFixed(4)} (<= $${rule.threshold})`
-                : `${rule.symbol} at $${currentPrice.toFixed(4)} (target <= $${rule.threshold})`,
-          checkedAt,
-        };
+      let spreadPct: number | null = null;
+      if (rule.type === 'RWA_SPREAD_BELOW') {
+        const matchedRwa = (rwaMarketsRes.data ?? []).find((m) => {
+          const sym = typeof m.symbol === 'string' ? m.symbol.toLowerCase() : '';
+          const ruleSym = rule.symbol.toLowerCase();
+          const ruleStripped = ruleSym.replace(/(x|on|b)$/, '');
+          return sym.length > 0 && (sym === ruleSym || (ruleSym !== ruleStripped && sym === ruleStripped));
+        });
+        const tmd = asRecord(matchedRwa?.tokenized_market_data);
+        const refPrice =
+          toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matchedRwa?.current_price);
+        spreadPct = computeSpread(currentPrice, refPrice).spreadPct;
       }
 
-      if (rule.type === 'PRICE_ABOVE') {
-        const triggered = currentPrice !== null && currentPrice >= rule.threshold;
-        return {
-          ruleId: rule.id,
-          tokenAddress: rule.tokenAddress,
-          symbol: rule.symbol,
-          triggered,
-          currentValue: currentPrice,
-          message:
-            currentPrice === null
-              ? `${rule.symbol}: price unavailable`
-              : triggered
-                ? `${rule.symbol} broke above $${currentPrice.toFixed(4)} (>= $${rule.threshold})`
-                : `${rule.symbol} at $${currentPrice.toFixed(4)} (target >= $${rule.threshold})`,
-          checkedAt,
-        };
-      }
-
-      if (rule.type === 'LP_DROP_PCT') {
-        const baseLp = toFiniteNumber(rule.baselineLiquidityUsd);
-        if (currentLp === null || baseLp === null || baseLp <= 0) {
-          return {
-            ruleId: rule.id,
-            tokenAddress: rule.tokenAddress,
-            symbol: rule.symbol,
-            triggered: false,
-            currentValue: currentLp,
-            message: `${rule.symbol}: waiting for baseline liquidity`,
-            checkedAt,
-          };
-        }
-        const dropPct = ((baseLp - currentLp) / baseLp) * 100;
-        const triggered = dropPct >= rule.threshold;
-        return {
-          ruleId: rule.id,
-          tokenAddress: rule.tokenAddress,
-          symbol: rule.symbol,
-          triggered,
-          currentValue: Math.round(dropPct * 100) / 100,
-          message: triggered
-            ? `ALERT: ${rule.symbol} liquidity dropped ${dropPct.toFixed(1)}% (now $${Math.round(currentLp).toLocaleString()})`
-            : `${rule.symbol} LP stable ($${Math.round(currentLp).toLocaleString()})`,
-          checkedAt,
-        };
-      }
-
-      const matchedRwa = (rwaMarketsRes.data ?? []).find((m) => {
-        const s = typeof m.symbol === 'string' ? m.symbol.toLowerCase() : '';
-        const ruleSym = rule.symbol.toLowerCase();
-        const ruleStripped = ruleSym.replace(/(x|on|b)$/, '');
-        return s.length > 0 && (s === ruleSym || (ruleSym !== ruleStripped && s === ruleStripped));
+      // Threshold logic lives in alertRules.ts so it is unit-tested.
+      const verdict = evaluateRadarRule(rule as RadarRuleLike, {
+        price: currentPrice,
+        liquidityUsd: currentLp,
+        spreadPct,
       });
-      const tmd = asRecord(matchedRwa?.tokenized_market_data);
-      const refPrice =
-        toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matchedRwa?.current_price);
-      const { spreadPct } = computeSpread(currentPrice, refPrice);
-      const triggered = spreadPct !== null && spreadPct <= rule.threshold;
+
       return {
         ruleId: rule.id,
         tokenAddress: rule.tokenAddress,
         symbol: rule.symbol,
-        triggered,
-        currentValue: spreadPct,
-        message:
-          spreadPct === null
-            ? `${rule.symbol}: reference spread unavailable`
-            : triggered
-              ? `${rule.symbol} spread is now ${spreadPct}% (<= ${rule.threshold}%)`
-              : `${rule.symbol} spread at ${spreadPct}% (waiting for <= ${rule.threshold}%)`,
+        triggered: verdict.triggered,
+        currentValue: verdict.currentValue,
+        message: verdict.message,
         checkedAt,
       };
     })
