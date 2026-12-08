@@ -130,15 +130,15 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
           />
           <Text style={styles.statusText}>
             {autoCheckOn
-              ? 'Auto-check aktif · tiap ±15 menit di background'
-              : 'Auto-check belum aktif · izin notifikasi belum diberikan'}
+              ? 'Auto-check on · every ~15 min in the background'
+              : 'Auto-check off · notification permission not granted'}
           </Text>
         </View>
 
         {!autoCheckOn ? (
           <Pressable style={styles.enableBtn} onPress={() => void handleEnableAlerts()}>
             <BellRing size={13} color={theme.emerald} strokeWidth={2.4} />
-            <Text style={styles.enableBtnText}>Aktifkan notifikasi radar</Text>
+            <Text style={styles.enableBtnText}>Enable radar notifications</Text>
           </Pressable>
         ) : null}
       </View>

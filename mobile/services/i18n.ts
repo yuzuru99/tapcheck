@@ -59,7 +59,7 @@ const DICT = {
 
 export type I18nKey = keyof (typeof DICT)['en']
 
-let currentLang: Lang = 'id'
+let currentLang: Lang = 'en'
 const listeners = new Set<() => void>()
 
 export function getLang(): Lang {

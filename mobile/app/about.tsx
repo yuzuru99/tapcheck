@@ -99,8 +99,8 @@ export default function AboutScreen() {
           <Text style={styles.sectionTitle}>{t('about.language')}</Text>
           <View style={styles.langRow}>
             {([
-              { key: 'id' as Lang, label: 'Bahasa Indonesia' },
               { key: 'en' as Lang, label: 'English' },
+              { key: 'id' as Lang, label: 'Bahasa Indonesia' },
             ]).map((opt) => {
               const active = lang === opt.key
               return (
