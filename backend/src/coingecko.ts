@@ -216,6 +216,17 @@ export class CoinGeckoClient {
     return this.getJson<Array<Record<string, unknown>>>(`/insights`, 5 * 60_000);
   }
 
+  /**
+   * Aggregated market data for one indexed coin: market cap, 1h change and the
+   * all-time high (with its date), which the onchain endpoints do not carry.
+   */
+  getCoinMarketData(coinId: string) {
+    return this.getJson<Record<string, unknown>>(
+      `/coins/${encodeURIComponent(coinId)}?localization=false&tickers=false&community_data=false&developer_data=false&sparkline=false`,
+      60_000
+    );
+  }
+
   getVettedSolanaPools(page = 1) {
     const safePage = Math.max(1, Math.min(10, Math.floor(page)));
     return this.getJson<Record<string, unknown>>(

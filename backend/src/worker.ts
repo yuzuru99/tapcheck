@@ -6,6 +6,7 @@ import { CoinGeckoClient } from './coingecko.js';
 import { BASE58_REGEX, parseSolanaInput } from './parser.js';
 import { classifyHolding, NATIVE_SOL_ADDRESS } from './holdings.js';
 import { probeAmountRaw, probeSellRoute } from './jupiter.js';
+import { isEmptyMarket, parseMarketSnapshot } from './marketData.js';
 import { chooseIndexedMint, rankPools } from './search.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
 import {
@@ -698,6 +699,16 @@ app.get('/api/inspect', async (c) => {
     ? (categoriesRes.data?.categories as string[])
     : null;
 
+  // Coin-indexed market block: market cap, 1h move and the ATH drawdown that
+  // the card shows next to price. Omitted entirely for unindexed tokens.
+  let marketBlock: ReturnType<typeof parseMarketSnapshot> | undefined;
+  if (tokenCoinId) {
+    const marketRes = await cg.getCoinMarketData(tokenCoinId);
+    const snapshot = parseMarketSnapshot(marketRes.data);
+    if (!isEmptyMarket(snapshot)) marketBlock = snapshot;
+    if (marketRes.status) endpointsUsed.push(marketRes.status);
+  }
+
   const assessment = assessToken({
     tokenAddress: resolvedAddress,
     security: extracted.security,
@@ -715,6 +726,7 @@ app.get('/api/inspect', async (c) => {
     skrDomain,
     token: extracted.token,
     security: extracted.security,
+    market: marketBlock,
     rwa: extracted.rwa,
     memecoinIntel: extracted.memecoinIntel,
     assessment,

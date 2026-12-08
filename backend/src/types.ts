@@ -1,4 +1,5 @@
 import type { AssetClass, Launchpad } from './assetClass.js';
+import type { MarketSnapshot } from './marketData.js';
 
 export type InspectMode = 'RWA_FAIR_PRICE' | 'LONG_TAIL_SAFETY';
 export type RiskVerdict = 'LOW_RISK' | 'MODERATE_RISK' | 'HIGH_RISK' | 'ISSUER_MANAGED';
@@ -149,6 +150,8 @@ export interface InspectResponse {
     primaryDex: string | null;
   };
   security: TokenSecurityMetrics;
+  /** Aggregated market block (market cap, 1h move, ATH) when CoinGecko indexes it. */
+  market?: MarketSnapshot;
   rwa: RwaSpreadMetrics | null;
   memecoinIntel: MemecoinIntel;
   assessment: RiskAssessment;

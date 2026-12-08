@@ -750,6 +750,46 @@ export function CheckTab({
             </View>
           </View>
 
+          {result.market ? (
+            <View style={styles.marketStrip}>
+              <View style={styles.marketCell}>
+                <Text style={styles.marketLabel}>MARKET CAP</Text>
+                <Text style={styles.marketValue}>{formatUsd(result.market.marketCapUsd)}</Text>
+              </View>
+              <View style={styles.marketCell}>
+                <Text style={styles.marketLabel}>VOL 24H</Text>
+                <Text style={styles.marketValue}>{formatUsd(result.market.volume24hUsd)}</Text>
+              </View>
+              <View style={styles.marketCell}>
+                <Text style={styles.marketLabel}>1H</Text>
+                <Text
+                  style={[
+                    styles.marketValue,
+                    {
+                      color:
+                        (result.market.change1hPct ?? 0) >= 0 ? theme.emerald : theme.red,
+                    },
+                  ]}
+                >
+                  {result.market.change1hPct === null
+                    ? 'N/A'
+                    : `${result.market.change1hPct >= 0 ? '+' : ''}${result.market.change1hPct.toFixed(2)}%`}
+                </Text>
+              </View>
+              <View style={styles.marketCell}>
+                <Text style={styles.marketLabel}>FROM ATH</Text>
+                <Text style={[styles.marketValue, { color: theme.red }]}>
+                  {result.market.athChangePct === null
+                    ? 'N/A'
+                    : `${result.market.athChangePct.toFixed(1)}%`}
+                </Text>
+                {result.market.athUsd !== null ? (
+                  <Text style={styles.marketSub}>ATH {formatUsd(result.market.athUsd)}</Text>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+
           <View style={styles.utilityRow}>
             <Pressable
               style={styles.utilityBtn}
@@ -1599,6 +1639,19 @@ const styles = StyleSheet.create({
   tokenSub: { color: theme.textDisabled, fontSize: 11, fontWeight: '600' },
   changeTag: { fontSize: 11.5, fontWeight: '800' },
   priceText: { color: theme.text, fontSize: 18, fontWeight: '900', letterSpacing: -0.3 },
+  marketStrip: {
+    flexDirection: 'row',
+    gap: 6,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 12,
+    padding: 8,
+  },
+  marketCell: { flex: 1, gap: 2 },
+  marketLabel: { color: theme.textMuted, fontSize: 8.5, fontWeight: '800', letterSpacing: 0.6 },
+  marketValue: { color: theme.text, fontSize: 12, fontWeight: '800' },
+  marketSub: { color: theme.textMuted, fontSize: 9, fontWeight: '600' },
   utilityRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   utilityBtn: {
     backgroundColor: theme.surfaceElevated,

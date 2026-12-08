@@ -98,6 +98,16 @@ export interface InspectResponse {
     sellable?: boolean | null
     sellPriceImpactPct?: number | null
   }
+  market?: {
+    marketCapUsd: number | null
+    volume24hUsd: number | null
+    change1hPct: number | null
+    change24hPct: number | null
+    athUsd: number | null
+    athChangePct: number | null
+    athDate: string | null
+    fdvUsd: number | null
+  }
   rwa: {
     rwaId: string
     assetName: string
