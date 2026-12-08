@@ -6,7 +6,7 @@
  * class — no per-token special cases.
  */
 
-export type AssetClass = 'STABLE' | 'LST' | 'WRAPPED' | 'RWA' | 'DEFI' | 'MEME' | 'UNKNOWN';
+export type AssetClass = 'STABLE' | 'LST' | 'WRAPPED' | 'RWA' | 'DEFI' | 'MEME' | 'OTHER' | 'UNKNOWN';
 
 export type Launchpad = 'pump.fun' | 'letsbonk';
 
@@ -33,32 +33,127 @@ export interface AssetSignals {
   poolAgeMinutes?: number | null;
 }
 
-/** Category keywords, most specific first. */
-const CATEGORY_PATTERNS: Array<{ cls: Exclude<AssetClass, 'UNKNOWN'>; re: RegExp }> = [
-  { cls: 'STABLE', re: /stablecoin|stable coin|fiat-backed|asset-backed/i },
-  { cls: 'LST', re: /liquid staking|liquid staking tokens|staked|restaking|re-staking/i },
-  { cls: 'WRAPPED', re: /wrapped|bridged/i },
-  { cls: 'RWA', re: /tokeni[sz]ed (stock|equit|asset|securit)|real world asset|\brwa\b/i },
-  { cls: 'MEME', re: /meme|doge|pepe|cat|frog|animal|pump\.fun|shitpost/i },
+/**
+ * CoinGecko category names, matched as whole names instead of fuzzy regexes.
+ *
+ * Fuzzy matching on category text is what mislabelled tokens: `Pump.fun
+ * Ecosystem` (a launchpad tag) matched /pump.fun/ and turned an AI token into a
+ * "meme". Names are normalised to lowercase and compared against these sets.
+ */
+const CATEGORY_SETS: Array<{ cls: AssetClass; names: string[]; prefixes?: string[] }> = [
+  {
+    cls: 'STABLE',
+    names: [
+      'stablecoins',
+      'stablecoin',
+      'usd stablecoin',
+      'eur stablecoin',
+      'fiat-backed stablecoin',
+      'asset-backed stablecoin',
+      'commodity-backed stablecoin',
+    ],
+  },
+  {
+    cls: 'LST',
+    names: [
+      'liquid staking tokens',
+      'liquid staking',
+      'liquid staked sol',
+      'liquid restaking',
+      'liquid restaking tokens',
+      'restaking',
+    ],
+    prefixes: ['liquid staking', 'liquid restaking'],
+  },
+  {
+    cls: 'WRAPPED',
+    names: ['wrapped-tokens', 'wrapped tokens', 'bridged tokens', 'bridged-tokens'],
+    prefixes: ['wrapped', 'bridged'],
+  },
+  {
+    cls: 'RWA',
+    names: [
+      'tokenized stocks',
+      'tokenised stocks',
+      'tokenized assets',
+      'tokenised assets',
+      'tokenized securities',
+      'tokenized commodities',
+      'real world assets (rwa)',
+      'real world assets',
+      'rwa',
+    ],
+    prefixes: ['tokenized stock', 'tokenised stock', 'real world asset'],
+  },
+  {
+    cls: 'MEME',
+    names: ['meme', 'meme tokens', 'meme coin', 'memecoins', 'solana meme', 'base meme', 'ethereum meme'],
+    prefixes: ['meme'],
+  },
   {
     cls: 'DEFI',
-    re: /decentrali[sz]ed exchange|decentrali[sz]ed finance|\bdex\b|\bdefi\b|liquidity|perpetual|lending|yield|vault|staking|oracle|infrastructure/i,
+    names: [
+      'decentralized exchange (dex)',
+      'decentralized finance (defi)',
+      'exchange-based tokens',
+      'automated market maker (amm)',
+      'lending/borrowing',
+      'lending & borrowing',
+      'yield farming',
+      'yield aggregator',
+      'perpetuals',
+      'perpetual futures',
+      'derivatives',
+      'oracle',
+      'launchpad',
+      'decentralized derivatives',
+      'liquid staking protocol',
+    ],
+    prefixes: ['decentralized exchange', 'decentralized finance', 'automated market maker'],
   },
 ];
 
 const STABLE_SYMBOL = /usd|^dai$|dai$/i;
-const STABLE_NAME = /\b(usd|stable)\b/i;
+const STABLE_NAME = /(usd|stable)/i;
 const WRAPPED_SYMBOL = /^w(sol|eth|btc|matic|avax)$/i;
 const LST_SUFFIX = /(sol|eth|dot|atom|avax)$/i;
 const LST_MARKER = /^(st|rt|m|b|h|jito|jup|inf|cb|liquid|ankr|sfrx)/i;
 
-/** Category pass — null means "categories said nothing useful". */
+function normaliseCategory(category: string): string {
+  return category.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** Category pass — null means "CoinGecko said nothing classifiable". */
 export function assetClassFromCategories(categories: string[] | null | undefined): AssetClass | null {
   if (!categories || categories.length === 0) return null;
-  for (const { cls, re } of CATEGORY_PATTERNS) {
-    if (categories.some((c) => re.test(c))) return cls;
+  const normalised = categories.map(normaliseCategory);
+  for (const { cls, names, prefixes } of CATEGORY_SETS) {
+    for (const category of normalised) {
+      if (names.includes(category)) return cls;
+      if (prefixes?.some((prefix) => category.startsWith(prefix))) return cls;
+    }
   }
   return null;
+}
+
+/**
+ * Human label taken straight from CoinGecko's own taxonomy, used when the asset
+ * does not fall into a risk class: "Artificial Intelligence (AI)" -> AI.
+ * Chain-ecosystem tags are skipped because they say where, not what.
+ */
+export function deriveCategoryLabel(categories: string[] | null | undefined): string | null {
+  if (!categories || categories.length === 0) return null;
+  const preferred =
+    categories.find((c) => !/ecosystem$/i.test(c.trim())) ??
+    categories[0] ??
+    null;
+  if (!preferred) return null;
+  const acronym = preferred.match(/\(([A-Za-z]{2,5})\)/);
+  const label = (acronym ? acronym[1] : preferred.replace(/\(.*?\)/g, ''))
+    .replace(/\s+ecosystem$/i, '')
+    .trim();
+  if (!label) return null;
+  return label.length > 16 ? label.slice(0, 16) : label.toUpperCase();
 }
 
 export function isIssuerBackedClass(cls: AssetClass | null): boolean {
@@ -88,6 +183,10 @@ function looksLikeLiquidStaking(symbol: string): boolean {
 export function deriveAssetClass(signals: AssetSignals): AssetClass {
   const fromCategories = assetClassFromCategories(signals.categories);
   if (fromCategories) return fromCategories;
+
+  // CoinGecko categorised the token, just not into a risk class (AI, gaming,
+  // NFTs, SocialFi). Trust the data instead of guessing from the ticker.
+  if (signals.categories && signals.categories.length > 0) return 'OTHER';
 
   const symbol = (signals.symbol ?? '').trim();
   const name = (signals.name ?? '').trim();

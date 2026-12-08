@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deriveAssetClass, deriveLaunchpad } from '../assetClass.js';
+import { deriveAssetClass, deriveCategoryLabel, deriveLaunchpad } from '../assetClass.js';
 
 test('categories win and are matched case-insensitively', () => {
   assert.equal(deriveAssetClass({ categories: ['Stablecoins'] }), 'STABLE');
@@ -51,4 +51,31 @@ test('launchpad comes from categories, then the mint suffix', () => {
   assert.equal(deriveLaunchpad(['LetsBonk Ecosystem']), 'letsbonk');
   assert.equal(deriveLaunchpad(['Solana Ecosystem'], 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'), null);
   assert.equal(deriveLaunchpad(null, null), null);
+});
+
+test('a launchpad ecosystem tag no longer makes a token a meme', () => {
+  // Real CODEC categories from CoinGecko.
+  const codec = [
+    'Artificial Intelligence (AI)',
+    'Solana Ecosystem',
+    'Pump.fun Ecosystem',
+    'Peaq Ecosystem',
+    'Robotics',
+    'x402 Ecosystem',
+  ];
+  assert.equal(deriveAssetClass({ categories: codec }), 'OTHER');
+  assert.equal(deriveLaunchpad(codec), 'pump.fun');
+  assert.equal(deriveCategoryLabel(codec), 'AI');
+});
+
+test('exchange category resolves to DEFI and keeps its DEX tag', () => {
+  const pump = ['Decentralized Exchange (DEX)', 'Exchange-based Tokens', 'SocialFi', 'Decentralized Finance (DeFi)'];
+  assert.equal(deriveAssetClass({ categories: pump }), 'DEFI');
+  assert.equal(deriveCategoryLabel(pump), 'DEX');
+});
+
+test('category labels fall back to the first non-ecosystem tag', () => {
+  assert.equal(deriveCategoryLabel(['Solana Ecosystem', 'Gaming (GameFi)']), 'GAMING');
+  assert.equal(deriveCategoryLabel(['Solana Ecosystem']), 'SOLANA');
+  assert.equal(deriveCategoryLabel([]), null);
 });

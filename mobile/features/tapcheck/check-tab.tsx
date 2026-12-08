@@ -152,8 +152,11 @@ function toneColors(tone: BadgeTone): { fg: string; bg: string; border: string }
  * Badge for the asset class the model actually used. Previously every non-RWA
  * token was labelled "LONG-TAIL", so memecoins and DEX tokens looked identical.
  */
-function assetClassTag(cls?: string): { label: string; tone: BadgeTone } {
+function assetClassTag(cls?: string, categoryLabel?: string | null): { label: string; tone: BadgeTone } {
   switch (cls) {
+    case 'OTHER':
+      // CoinGecko indexed it, just not into a risk class: show its own category.
+      return { label: categoryLabel ?? 'OTHER', tone: 'blue' }
     case 'MEME':
       return { label: 'MEME', tone: 'amber' }
     case 'DEFI':
@@ -167,7 +170,7 @@ function assetClassTag(cls?: string): { label: string; tone: BadgeTone } {
     case 'RWA':
       return { label: 'RWA', tone: 'purple' }
     default:
-      return { label: 'UNCLASSIFIED', tone: 'neutral' }
+      return { label: categoryLabel ?? 'UNCLASSIFIED', tone: 'neutral' }
   }
 }
 
@@ -716,7 +719,7 @@ export function CheckTab({
                   {result.token.symbol}
                 </Text>
                 {(() => {
-                  const cls = assetClassTag(result.assessment.assetClass)
+                  const cls = assetClassTag(result.assessment.assetClass, result.assessment.categoryLabel)
                   return <TagPill label={cls.label} tone={cls.tone} />
                 })()}
                 {result.assessment.launchpad ? (
@@ -803,7 +806,7 @@ export function CheckTab({
               <Text style={styles.verdictSub}>
                 {result.assessment.mode === 'RWA_FAIR_PRICE'
                   ? 'Issuer authority · fair-price model · TapCheck'
-                  : `${assetClassTag(result.assessment.assetClass).label} safety & bundle model · TapCheck`}
+                  : `${assetClassTag(result.assessment.assetClass, result.assessment.categoryLabel).label} safety & bundle model · TapCheck`}
               </Text>
             </View>
           </View>

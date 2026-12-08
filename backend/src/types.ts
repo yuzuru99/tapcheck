@@ -118,6 +118,8 @@ export interface RiskAssessment {
   assetClass?: AssetClass;
   /** Launchpad the mint came from, when CoinGecko or the mint suffix says so. */
   launchpad?: Launchpad | null;
+  /** Primary CoinGecko category, used as the display tag (AI, GAMING, ...). */
+  categoryLabel?: string | null;
 }
 
 export interface ChartPoint {

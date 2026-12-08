@@ -1,4 +1,4 @@
-import { deriveAssetClass, deriveLaunchpad, isIssuerBackedClass } from './assetClass.js';
+import { deriveAssetClass, deriveCategoryLabel, deriveLaunchpad, isIssuerBackedClass } from './assetClass.js';
 import type {
   BundleSignalSummary,
   RiskAssessment,
@@ -87,6 +87,7 @@ export function assessToken(params: {
   const isIssuerBacked = isIssuerBackedClass(assetClass);
   const isTokenisedEquity = assetClass === 'RWA';
   const launchpad = deriveLaunchpad(categories, tokenAddress);
+  const categoryLabel = deriveCategoryLabel(categories);
 
   // MODE A: RWA / Tokenized Stock or Verified Issuer-Managed Asset
   if (isRwa || isIssuerManaged || isIssuerBacked || isTokenisedEquity) {
@@ -165,6 +166,7 @@ export function assessToken(params: {
       disclaimer: TAPCHECK_MODEL_DISCLAIMER,
       assetClass: isRwa ? 'RWA' : assetClass,
       launchpad,
+      categoryLabel,
     };
   }
 
@@ -305,6 +307,12 @@ export function assessToken(params: {
     }
   }
 
+  if (assetClass === 'OTHER') {
+    reasons.push(
+      `CoinGecko category: ${categoryLabel ?? 'uncategorised'} — safety model applied over its on-chain data.`
+    );
+  }
+
   if (assetClass === 'UNKNOWN') {
     reasons.push(
       'No CoinGecko classification for this mint — verdict reflects on-chain checks and market data only.'
@@ -327,6 +335,7 @@ export function assessToken(params: {
     score: clamped,
     assetClass,
     launchpad,
+    categoryLabel,
     hapticWarning:
       verdict === 'HIGH_RISK' ||
       bundle?.level === 'HIGH' ||
