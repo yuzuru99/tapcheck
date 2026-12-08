@@ -1,5 +1,6 @@
 import { Stack } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
+import { ShareIntentProvider } from 'expo-share-intent'
 import { useEffect } from 'react'
 import 'react-native-reanimated'
 import { AppProviders } from '@/components/app-providers'
@@ -30,13 +31,15 @@ export default function RootLayout() {
 
   return (
     <AppProviders>
-      <Stack>
-        <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Screen name="history" options={{ headerShown: false }} />
-        <Stack.Screen name="compare" options={{ headerShown: false }} />
-        <Stack.Screen name="about" options={{ headerShown: false }} />
-      </Stack>
-      <StatusBar style="light" />
+      <ShareIntentProvider>
+        <Stack>
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="history" options={{ headerShown: false }} />
+          <Stack.Screen name="compare" options={{ headerShown: false }} />
+          <Stack.Screen name="about" options={{ headerShown: false }} />
+        </Stack>
+        <StatusBar style="light" />
+      </ShareIntentProvider>
     </AppProviders>
   )
 }

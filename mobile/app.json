@@ -93,6 +93,18 @@
           "color": "#14F195",
           "defaultChannel": "radar-alerts"
         }
+      ],
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": [
+            "text/*"
+          ],
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsText": true
+          },
+          "scheme": "tapcheck"
+        }
       ]
     ],
     "experiments": {

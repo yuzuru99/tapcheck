@@ -1,5 +1,6 @@
 import * as Linking from 'expo-linking'
 import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useShareIntent } from 'expo-share-intent'
 import { History as HistoryIcon, Info, RefreshCw, ShieldCheck, Wallet as WalletIcon, Radar as RadarIcon } from 'lucide-react-native'
 import React, { useCallback, useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
@@ -44,6 +45,22 @@ export default function HomeScreen() {
     const next = networks.find((n) => n.id !== selectedNetwork.id)
     if (next) setSelectedNetwork(next)
   }, [networks, selectedNetwork.id, setSelectedNetwork])
+
+  // Content shared from another app (Telegram "Share" -> TapCheck).
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent()
+  useEffect(() => {
+    if (!hasShareIntent) return
+    const shared = [shareIntent?.text, shareIntent?.webUrl]
+      .filter((value): value is string => typeof value === 'string')
+      .join(' ')
+    const candidate = extractClipboardSolanaCandidate(shared)
+    if (candidate) {
+      setExternalQuery(candidate)
+      setInspectedWallet(null)
+      setTab('check')
+    }
+    resetShareIntent()
+  }, [hasShareIntent, shareIntent, resetShareIntent])
 
   useEffect(() => {
     const q = typeof routeParams.q === 'string' ? routeParams.q : null
