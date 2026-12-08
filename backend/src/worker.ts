@@ -5,12 +5,13 @@ import { analyzeMemecoinIntel } from './bundleAnalyzer.js';
 import { CoinGeckoClient } from './coingecko.js';
 import { BASE58_REGEX, parseSolanaInput } from './parser.js';
 import { classifyHolding, NATIVE_SOL_ADDRESS } from './holdings.js';
+import { probeAmountRaw, probeSellRoute } from './jupiter.js';
 import { chooseIndexedMint, rankPools } from './search.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
 import {
   SKR_TOKEN_MINT,
   checkSeekerGenesisToken,
-  getMintAuthorityFlags,
+  getMintRiskFlags,
   getPrimarySkrDomain,
   getSkrTokenBalance,
   resolveSkrDomain,
@@ -46,7 +47,17 @@ export interface WorkerEnv {
 }
 
 const COINGECKO_ATTRIBUTION = 'Data powered by CoinGecko API (https://www.coingecko.com)';
-const DEFAULT_MAINNET_RPC = 'https://api.mainnet-beta.solana.com';
+const DEFAULT_MAINNET_RPC = 'https://solana-rpc.publicnode.com';
+/**
+ * `api.mainnet-beta.solana.com` answers Cloudflare Worker egress with HTTP 403,
+ * so a configured-but-blocked endpoint is replaced with the reachable default.
+ */
+function resolveRpcUrl(env: { SOLANA_MAINNET_RPC?: string }): string {
+  const configured = env.SOLANA_MAINNET_RPC?.trim();
+  if (!configured) return DEFAULT_MAINNET_RPC;
+  if (/api\.mainnet-beta\.solana\.com/.test(configured)) return DEFAULT_MAINNET_RPC;
+  return configured;
+}
 
 // Reuse CoinGeckoClient + TtlCache across warm isolate requests
 let cachedClientKey = '';
@@ -607,7 +618,7 @@ app.get('/api/inspect', async (c) => {
         })()
       : null;
 
-  const rpcUrl = c.env.SOLANA_MAINNET_RPC ?? DEFAULT_MAINNET_RPC;
+  const rpcUrl = resolveRpcUrl(c.env);
   const [holdersRes, tradersRes, tradesRes, ohlcvRes, rwaRes, authorityRes, categoriesRes] =
     await Promise.all([
       cg.getTokenTopHolders(resolvedAddress),
@@ -615,9 +626,9 @@ app.get('/api/inspect', async (c) => {
       cg.getTokenTrades(resolvedAddress),
       cg.getTokenOhlcvHour(resolvedAddress),
       cg.getRwaMarkets(),
-      // Chain is authoritative for mint/freeze authority; CoinGecko omits it for
-      // many mints (Token-2022, fresh pools), which showed up as "Unknown".
-      getMintAuthorityFlags(rpcUrl, resolvedAddress),
+      // Chain is authoritative for mint/freeze authority and Token-2022
+      // extensions; CoinGecko omits both for many mints.
+      getMintRiskFlags(rpcUrl, resolvedAddress),
       // Categories decide whether the memecoin model even applies (stablecoins
       // and LSTs are issuer-managed, not long-tail).
       tokenCoinId ? cg.getCoinCategories(tokenCoinId) : Promise.resolve({ data: null, status: null }),
@@ -661,6 +672,26 @@ app.get('/api/inspect', async (c) => {
   }
   if (authorityRes.freezeAuthorityEnabled !== null) {
     extracted.security.freezeAuthorityEnabled = authorityRes.freezeAuthorityEnabled;
+  }
+  extracted.security.tokenProgram = authorityRes.tokenProgram;
+  extracted.security.transferFeeBps = authorityRes.transferFeeBps;
+  extracted.security.permanentDelegate = authorityRes.permanentDelegate;
+  extracted.security.transferHook = authorityRes.transferHook;
+  extracted.security.defaultFrozen = authorityRes.defaultFrozen;
+  extracted.security.nonTransferable = authorityRes.nonTransferable;
+  extracted.security.closeMintAuthority = authorityRes.closeMintAuthority;
+
+  // Sell probe: a token you cannot swap back to SOL is the classic honeypot.
+  // Only run when we know a price, and skip native SOL itself.
+  if (resolvedAddress !== NATIVE_SOL_ADDRESS) {
+    const probeRaw = probeAmountRaw(
+      extracted.token.priceUsd,
+      authorityRes.decimals,
+      authorityRes.supplyRaw
+    );
+    const probe = await probeSellRoute(resolvedAddress, probeRaw);
+    extracted.security.sellable = probe.sellable;
+    extracted.security.sellPriceImpactPct = probe.priceImpactPct;
   }
 
   const tokenCategories = Array.isArray(categoriesRes.data?.categories)
@@ -721,7 +752,7 @@ app.get('/api/wallet/:addressOrSkr', async (c) => {
     );
   }
 
-  const rpcUrl = c.env.SOLANA_MAINNET_RPC ?? DEFAULT_MAINNET_RPC;
+  const rpcUrl = resolveRpcUrl(c.env);
   let walletAddress = parsed.value;
   let skrDomain: string | null = null;
   if (parsed.kind === 'SKR_DOMAIN') {

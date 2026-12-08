@@ -852,6 +852,43 @@ export function CheckTab({
               }
             />
             <MetricCell
+              label="Sell Test"
+              value={
+                result.security.sellable === null || result.security.sellable === undefined
+                  ? 'Unknown'
+                  : result.security.sellable
+                    ? `OK${result.security.sellPriceImpactPct !== null && result.security.sellPriceImpactPct !== undefined ? ` · ${result.security.sellPriceImpactPct}%` : ''}`
+                    : 'NO ROUTE'
+              }
+              tone={
+                result.security.sellable === false
+                  ? 'bad'
+                  : result.security.sellable
+                    ? 'good'
+                    : 'neutral'
+              }
+            />
+            <MetricCell
+              label="Token Program"
+              value={
+                result.security.tokenProgram === 'token-2022'
+                  ? 'Token-2022'
+                  : result.security.tokenProgram === 'spl-token'
+                    ? 'SPL'
+                    : 'N/A'
+              }
+              tone="neutral"
+            />
+            <MetricCell
+              label="Transfer Fee"
+              value={
+                result.security.transferFeeBps === null || result.security.transferFeeBps === undefined
+                  ? 'None'
+                  : `${result.security.transferFeeBps / 100}%`
+              }
+              tone={(result.security.transferFeeBps ?? 0) >= 100 ? 'bad' : 'good'}
+            />
+            <MetricCell
               label="Deepest Pool LP"
               value={formatUsd(result.security.liquidityUsd)}
               tone={(result.security.liquidityUsd ?? 0) < 25_000 ? 'warn' : 'good'}
@@ -880,6 +917,29 @@ export function CheckTab({
               tone="neutral"
             />
           </View>
+
+          {(() => {
+            const s = result.security
+            const flags: string[] = []
+            if (s.nonTransferable) flags.push('Non-transferable mint — cannot be sold')
+            if (s.defaultFrozen) flags.push('New accounts start frozen')
+            if (s.permanentDelegate) flags.push('Permanent delegate — issuer can move/burn your tokens')
+            if (s.transferHook) flags.push('Transfer hook program runs on every transfer')
+            if ((s.transferFeeBps ?? 0) >= 100)
+              flags.push(`Transfer fee ${(s.transferFeeBps ?? 0) / 100}% on every move`)
+            if (s.sellable === false) flags.push('Jupiter finds no route to sell this token')
+            if (flags.length === 0) return null
+            return (
+              <View style={styles.extWarning}>
+                <Text style={styles.extWarningTitle}>Token-2022 risk flags</Text>
+                {flags.map((f) => (
+                  <Text key={f} style={styles.extWarningLine}>
+                    • {f}
+                  </Text>
+                ))}
+              </View>
+            )
+          })()}
 
           <SparklineChart
             points={result.chart24h}
@@ -1639,4 +1699,14 @@ const styles = StyleSheet.create({
   inspectLink: { color: theme.emerald, fontSize: 11, fontWeight: '800' },
   disclaimer: { color: theme.textMuted, fontSize: 10, textAlign: 'center' },
   attribution: { color: theme.textMuted, fontSize: 11, textAlign: 'center', fontWeight: '600' },
+  extWarning: {
+    backgroundColor: 'rgba(255, 86, 86, 0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 86, 86, 0.35)',
+    borderRadius: 12,
+    padding: 10,
+    gap: 4,
+  },
+  extWarningTitle: { color: theme.red, fontSize: 12, fontWeight: '800', letterSpacing: 0.3 },
+  extWarningLine: { color: theme.text, fontSize: 11.5, lineHeight: 16 },
 })

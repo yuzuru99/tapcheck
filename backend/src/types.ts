@@ -28,6 +28,22 @@ export interface TokenSecurityMetrics {
   devHoldingPct: number | null;
   topTradersSellRatio: number | null;
   topTradersCount: number | null;
+  /** Which token program owns the mint (Token-2022 carries extra behaviour). */
+  tokenProgram?: 'spl-token' | 'token-2022' | null;
+  /** Fee charged on every transfer, in basis points (Token-2022 only). */
+  transferFeeBps?: number | null;
+  /** Issuer can force-move tokens out of any wallet. */
+  permanentDelegate?: boolean;
+  /** A custom program runs on every transfer. */
+  transferHook?: boolean;
+  /** New token accounts start frozen (holders cannot move them). */
+  defaultFrozen?: boolean;
+  nonTransferable?: boolean;
+  closeMintAuthority?: boolean;
+  /** Jupiter sell probe: can it be sold back to SOL at all? */
+  sellable?: boolean | null;
+  /** Price impact of the sell probe, in percent. */
+  sellPriceImpactPct?: number | null;
 }
 
 export interface BundleSignalSummary {

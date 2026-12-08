@@ -87,6 +87,15 @@ export interface InspectResponse {
     devHoldingPct: number | null
     topTradersSellRatio: number | null
     topTradersCount: number | null
+    tokenProgram?: 'spl-token' | 'token-2022' | null
+    transferFeeBps?: number | null
+    permanentDelegate?: boolean
+    transferHook?: boolean
+    defaultFrozen?: boolean
+    nonTransferable?: boolean
+    closeMintAuthority?: boolean
+    sellable?: boolean | null
+    sellPriceImpactPct?: number | null
   }
   rwa: {
     rwaId: string

@@ -1,3 +1,5 @@
+import { parseMintRiskFlags, type MintRiskFlags } from './mintRisk.js';
+
 export const SKR_TOKEN_MINT = 'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3';
 export const SGT_GROUP_ADDRESS = 'GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te';
 const TOKEN_2022_PROGRAM_ID = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -10,7 +12,7 @@ interface RpcResponse<T> {
   error?: { message?: string };
 }
 
-async function rpcCall<T>(rpcUrl: string, method: string, params: unknown[]): Promise<T | null> {
+async function rpcCallOnce<T>(rpcUrl: string, method: string, params: unknown[]): Promise<T | null> {
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8_000);
@@ -30,13 +32,48 @@ async function rpcCall<T>(rpcUrl: string, method: string, params: unknown[]): Pr
 }
 
 /**
+ * Tries the configured RPC, then public fallbacks.
+ *
+ * The Solana public endpoint blocks Cloudflare Worker egress with HTTP 403
+ * ("Your IP or provider is blocked"), which silently turned every on-chain read
+ * into "Unknown" in production. Reading through a fallback keeps the chain data
+ * authoritative instead of falling back to CoinGecko guesses.
+ */
+const FALLBACK_RPCS = ['https://solana-rpc.publicnode.com'];
+
+async function rpcCall<T>(rpcUrl: string, method: string, params: unknown[]): Promise<T | null> {
+  const candidates = [rpcUrl, ...FALLBACK_RPCS.filter((url) => url !== rpcUrl)];
+  for (const url of candidates) {
+    const result = await rpcCallOnce<T>(url, method, params);
+    if (result !== null) return result;
+  }
+  return null;
+}
+
+/**
  * Reads the mint / freeze authority from the mint account itself.
  *
  * CoinGecko's token info often omits `mint_authority` / `freeze_authority`
  * (especially for Token-2022 mints and freshly indexed pools), which used to
  * surface as "Unknown" in the app. The chain is the source of truth: a missing
  * authority in the parsed mint account means the authority was revoked.
+ *
+ * Token-2022 also hides real risk in its extensions (transfer fee, permanent
+ * delegate, transfer hook, default-frozen accounts), so the whole mint account
+ * is parsed rather than just the two authority fields.
  */
+export async function getMintRiskFlags(
+  rpcUrl: string,
+  mintAddress: string
+): Promise<MintRiskFlags> {
+  const result = await rpcCall<{ value?: unknown }>(rpcUrl, 'getAccountInfo', [
+    mintAddress,
+    { encoding: 'jsonParsed' },
+  ]);
+  return parseMintRiskFlags(result?.value ?? null);
+}
+
+/** @deprecated use getMintRiskFlags — kept for callers that only need authorities. */
 export async function getMintAuthorityFlags(
   rpcUrl: string,
   mintAddress: string

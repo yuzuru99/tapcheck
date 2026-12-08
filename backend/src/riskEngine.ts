@@ -131,11 +131,29 @@ export function assessToken(params: {
       score -= 20;
       reasons.push(`Thin Solana DEX liquidity ($${Math.round(security.liquidityUsd).toLocaleString()}).`);
     }
+    if (security.transferFeeBps !== null && security.transferFeeBps !== undefined && security.transferFeeBps >= 100) {
+      score -= 8;
+      reasons.push(`Issuer charges a ${security.transferFeeBps / 100}% transfer fee on every move.`);
+    }
+    if (security.sellable === false) {
+      score -= 25;
+      reasons.push('No sell route back to SOL was found — exiting this position may be impossible.');
+    }
+    if (security.permanentDelegate) {
+      reasons.push('Issuer holds a permanent delegate (standard for regulated assets, but it can move your tokens).');
+    }
+    if (security.transferHook) {
+      reasons.push('A transfer-hook program runs on transfers (issuer compliance hook).');
+    }
+    if (security.defaultFrozen) {
+      reasons.push('New token accounts start frozen until the issuer unfreezes them.');
+    }
 
     const clamped = Math.max(0, Math.min(100, Math.round(score)));
     const hapticWarning =
       rwa?.status === 'HIGH_PREMIUM' ||
-      (security.liquidityUsd !== null && security.liquidityUsd < 25_000);
+      (security.liquidityUsd !== null && security.liquidityUsd < 25_000) ||
+      security.sellable === false;
 
     return {
       mode: 'RWA_FAIR_PRICE',
@@ -234,6 +252,56 @@ export function assessToken(params: {
     );
   }
 
+  // ── Token-2022 behaviour that a price chart cannot show ──
+  const feeBps = security.transferFeeBps ?? 0;
+  if (feeBps > 0) {
+    const pct = feeBps / 100;
+    if (feeBps >= 500) {
+      score -= 25;
+      reasons.push(`Transfer fee ${pct}% is charged on every buy, sell and transfer (Token-2022).`);
+    } else if (feeBps >= 100) {
+      score -= 12;
+      reasons.push(`Transfer fee ${pct}% is charged on every transfer (Token-2022).`);
+    } else {
+      score -= 4;
+      reasons.push(`Small transfer fee of ${pct}% on transfers (Token-2022).`);
+    }
+  }
+
+  if (security.permanentDelegate) {
+    score -= 30;
+    reasons.push('PERMANENT DELEGATE: the issuer can move or burn tokens out of your wallet without approval.');
+  }
+  if (security.transferHook) {
+    score -= 15;
+    reasons.push('Transfer hook: a custom program runs on every transfer and can block or tax it.');
+  }
+  if (security.defaultFrozen) {
+    score -= 30;
+    reasons.push('New token accounts start FROZEN — holders cannot move the token until the issuer unfreezes them.');
+  }
+  if (security.nonTransferable) {
+    score -= 40;
+    reasons.push('Mint is NON-TRANSFERABLE: the token cannot be sold at all.');
+  }
+
+  // Sell probe (Jupiter quote back to SOL).
+  if (security.sellable === false) {
+    score -= 35;
+    reasons.push('HONEYPOT RISK: Jupiter finds no route to sell this token back into SOL.');
+  } else if (security.sellable === true) {
+    reasons.push('Sell route to SOL confirmed via Jupiter quote.');
+    if (security.sellPriceImpactPct !== null && security.sellPriceImpactPct !== undefined) {
+      if (security.sellPriceImpactPct >= 10) {
+        score -= 12;
+        reasons.push(`Selling even ~$1 moves the price ${security.sellPriceImpactPct}% — very thin exit.`);
+      } else if (security.sellPriceImpactPct >= 3) {
+        score -= 6;
+        reasons.push(`Thin exit: a ~$1 sell moves the price ${security.sellPriceImpactPct}%.`);
+      }
+    }
+  }
+
   if (assetClass === 'UNKNOWN') {
     reasons.push(
       'No CoinGecko classification for this mint — verdict reflects on-chain checks and market data only.'
@@ -254,7 +322,13 @@ export function assessToken(params: {
     mode: 'LONG_TAIL_SAFETY',
     verdict,
     score: clamped,
-    hapticWarning: verdict === 'HIGH_RISK' || bundle?.level === 'HIGH',
+    hapticWarning:
+      verdict === 'HIGH_RISK' ||
+      bundle?.level === 'HIGH' ||
+      security.nonTransferable === true ||
+      security.defaultFrozen === true ||
+      security.permanentDelegate === true ||
+      security.sellable === false,
     reasons,
     disclaimer: TAPCHECK_MODEL_DISCLAIMER,
   };
