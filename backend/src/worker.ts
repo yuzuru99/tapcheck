@@ -7,6 +7,7 @@ import { BASE58_REGEX, parseSolanaInput } from './parser.js';
 import { classifyHolding, NATIVE_SOL_ADDRESS } from './holdings.js';
 import { probeAmountRaw, probeSellRoute } from './jupiter.js';
 import { isEmptyMarket, parseMarketSnapshot } from './marketData.js';
+import { buildTelemetryRecord, type TelemetryInput } from './telemetryRecord.js';
 import { chooseIndexedMint, rankPools } from './search.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
 import {
@@ -481,6 +482,27 @@ app.get('/', (c) => {
   <p style="color:#8B949E;font-size:13px;margin-top:24px;">Data powered by <a href="https://www.coingecko.com">CoinGecko API</a>.</p>
 </body>
 </html>`);
+});
+
+/**
+ * Client-side error reports.
+ *
+ * Workers Logs captures console output, so a one-line JSON record per failure is
+ * enough to see which screens break in the field without shipping an SDK.
+ * Payloads are truncated and never echo wallet keys.
+ */
+app.post('/api/telemetry', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'BAD_JSON' }, 400);
+  }
+  const record = buildTelemetryRecord((body ?? {}) as TelemetryInput, {
+    country: c.req.raw.headers.get('cf-ipcountry'),
+  });
+  console.log(JSON.stringify(record));
+  return c.body(null, 204);
 });
 
 app.get('/health', (c) => {

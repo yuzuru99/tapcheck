@@ -17,6 +17,8 @@ import {
 } from 'react-native'
 import { SparklineChart } from '@/components/sparkline-chart'
 import { t, useLang, verdictText } from '@/services/i18n'
+import { loadInspectResult, saveInspectResult, staleLabel } from '@/services/inspect-cache'
+import { reportError } from '@/services/telemetry'
 import {
   ArrowRight,
   ChevronLeft,
@@ -345,6 +347,7 @@ export function CheckTab({
     try {
       const data = await inspectToken(clean)
       setResult(data)
+      void saveInspectResult(data)
       const nextHistory = await recordRecentChecked({
         address: data.token.address,
         symbol: data.token.symbol,
@@ -362,7 +365,17 @@ export function CheckTab({
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to inspect token')
+      // No network (or upstream down): fall back to the last saved card for
+      // this token and say plainly that it is stale.
+      const cached = await loadInspectResult(clean)
+      if (cached) {
+        setResult(cached.payload)
+        setError(null)
+        setActionBanner(`${staleLabel(cached.savedAt)} — offline, showing the last saved result`)
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to inspect token')
+      }
+      reportError('inspect_failed', err)
     } finally {
       setLoading(false)
     }
@@ -408,7 +421,8 @@ export function CheckTab({
     if (result.security.sellable === false) lines.push('SELL ROUTE: none found (honeypot risk)')
     const top = a.reasons.slice(0, 3)
     if (top.length > 0) lines.push('', ...top.map((r) => `• ${r}`))
-    lines.push('', 'Checked with TapCheck · data by CoinGecko')
+    lines.push('', `Open in TapCheck: tapcheck://t/${result.token.address}`)
+    lines.push('Checked with TapCheck · data by CoinGecko')
     await Share.share({ message: lines.join('\n') })
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
   }

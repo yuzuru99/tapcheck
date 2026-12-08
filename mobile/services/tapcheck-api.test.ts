@@ -10,3 +10,16 @@ describe('extractClipboardSolanaCandidate', () => {
     expect(extractClipboardSolanaCandidate('hello world')).toBeNull()
   })
 })
+
+describe('deep links from a shared card', () => {
+  const mint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+
+  it('extracts the mint from tapcheck://t/<mint>', () => {
+    expect(extractClipboardSolanaCandidate(`tapcheck://t/${mint}`)).toBe(mint)
+  })
+
+  it('extracts the mint from a shared message that wraps the link', () => {
+    const message = `BONK — TapCheck LOW RISK · 82/100\nOpen in TapCheck: tapcheck://t/${mint}`
+    expect(extractClipboardSolanaCandidate(message)).toBe(mint)
+  })
+})
