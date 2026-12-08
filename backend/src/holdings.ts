@@ -1,15 +1,20 @@
+import { assetClassFromCategories, type AssetClass } from './assetClass.js';
 import { KNOWN_ISSUER_MANAGED_MINTS } from './riskEngine.js';
 
 /**
  * How a wallet holding is labelled in the app.
  *
- * SAFE    – issuer-managed (native SOL, stables, wSOL, SKR): verified backing.
+ * SAFE    – issuer-managed (native SOL, stables, LSTs, wSOL, SKR): verified backing.
  * RWA     – tokenised equity (symbol ends in "x" and CoinGecko indexes it).
  * MEME    – CoinGecko indexes it and its categories say meme.
- * TRACKED – CoinGecko indexes it (has a coin id) but it is not a meme.
+ * DEFI    – DEX / lending / yield / staking protocol token.
+ * TRACKED – CoinGecko indexes it but no class matched.
  * WATCH   – no coin id / no market data: unindexed long-tail mint.
  */
-export type HoldingRiskTag = 'SAFE' | 'RWA' | 'MEME' | 'TRACKED' | 'WATCH';
+export type HoldingRiskTag = 'SAFE' | 'RWA' | 'MEME' | 'DEFI' | 'TRACKED' | 'WATCH';
+
+export type { AssetClass };
+export { assetClassFromCategories };
 
 export interface HoldingClassificationInput {
   address: string;
@@ -24,15 +29,18 @@ export interface HoldingClassificationInput {
 const NATIVE_SOL = '11111111111111111111111111111111';
 /** Native SOL uses the system program id as its mint address. */
 export const NATIVE_SOL_ADDRESS = NATIVE_SOL;
-const MEME_PATTERN = /meme|memecoin|doge|pepe|cat|frog|animal|pump\.fun/i;
 
 export function isIssuerManaged(address: string): boolean {
   return address === NATIVE_SOL || KNOWN_ISSUER_MANAGED_MINTS.has(address);
 }
 
 export function isMemeCategory(categories: string[] | null): boolean {
-  if (!categories || categories.length === 0) return false;
-  return categories.some((c) => MEME_PATTERN.test(c));
+  return assetClassFromCategories(categories) === 'MEME';
+}
+
+export function isIssuerBackedCategories(categories: string[] | null): boolean {
+  const cls = assetClassFromCategories(categories);
+  return cls === 'STABLE' || cls === 'LST';
 }
 
 export function classifyHolding(input: HoldingClassificationInput): HoldingRiskTag {
@@ -42,11 +50,15 @@ export function classifyHolding(input: HoldingClassificationInput): HoldingRiskT
   // issuer list because RWAs use their own xStocks issuer set.
   if (coinId !== null && /[xX]$/.test(symbol) && valueUsd > 0) return 'RWA';
 
-  if (isIssuerManaged(address)) return 'SAFE';
+  // Issuer-managed instruments: native SOL, stables, LSTs, wSOL/SKR.
+  if (isIssuerManaged(address) || isIssuerBackedCategories(categories)) return 'SAFE';
 
   if (coinId === null) return 'WATCH';
 
-  if (isMemeCategory(categories)) return 'MEME';
+  const assetClass = assetClassFromCategories(categories);
+  if (assetClass === 'MEME') return 'MEME';
+  if (assetClass === 'DEFI') return 'DEFI';
+  if (assetClass === 'RWA') return 'RWA';
 
   return 'TRACKED';
 }

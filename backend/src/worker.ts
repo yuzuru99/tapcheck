@@ -567,17 +567,30 @@ app.get('/api/inspect', async (c) => {
     }
   }
 
+  const tokenCoinId =
+    typeof asRecord(infoRes.data?.data)?.attributes === 'object'
+      ? ((): string | null => {
+          const attr = asRecord(asRecord(asRecord(infoRes.data?.data)?.attributes));
+          const id = attr?.coingecko_coin_id;
+          return typeof id === 'string' && id.length > 0 ? id : null;
+        })()
+      : null;
+
   const rpcUrl = c.env.SOLANA_MAINNET_RPC ?? DEFAULT_MAINNET_RPC;
-  const [holdersRes, tradersRes, tradesRes, ohlcvRes, rwaRes, authorityRes] = await Promise.all([
-    cg.getTokenTopHolders(resolvedAddress),
-    cg.getTokenTopTraders(resolvedAddress),
-    cg.getTokenTrades(resolvedAddress),
-    cg.getTokenOhlcvHour(resolvedAddress),
-    cg.getRwaMarkets(),
-    // Chain is authoritative for mint/freeze authority; CoinGecko omits it for
-    // many mints (Token-2022, fresh pools), which showed up as "Unknown".
-    getMintAuthorityFlags(rpcUrl, resolvedAddress),
-  ]);
+  const [holdersRes, tradersRes, tradesRes, ohlcvRes, rwaRes, authorityRes, categoriesRes] =
+    await Promise.all([
+      cg.getTokenTopHolders(resolvedAddress),
+      cg.getTokenTopTraders(resolvedAddress),
+      cg.getTokenTrades(resolvedAddress),
+      cg.getTokenOhlcvHour(resolvedAddress),
+      cg.getRwaMarkets(),
+      // Chain is authoritative for mint/freeze authority; CoinGecko omits it for
+      // many mints (Token-2022, fresh pools), which showed up as "Unknown".
+      getMintAuthorityFlags(rpcUrl, resolvedAddress),
+      // Categories decide whether the memecoin model even applies (stablecoins
+      // and LSTs are issuer-managed, not long-tail).
+      tokenCoinId ? cg.getCoinCategories(tokenCoinId) : Promise.resolve({ data: null, status: null }),
+    ]);
 
   endpointsUsed.push(
     infoRes.status,
@@ -619,11 +632,16 @@ app.get('/api/inspect', async (c) => {
     extracted.security.freezeAuthorityEnabled = authorityRes.freezeAuthorityEnabled;
   }
 
+  const tokenCategories = Array.isArray(categoriesRes.data?.categories)
+    ? (categoriesRes.data?.categories as string[])
+    : null;
+
   const assessment = assessToken({
     tokenAddress: resolvedAddress,
     security: extracted.security,
     rwa: extracted.rwa,
     bundle: extracted.memecoinIntel.bundle,
+    categories: tokenCategories,
   });
 
   const payload: InspectResponse = {

@@ -18,7 +18,7 @@ test('indexed meme coins are tagged MEME, not long-tail', () => {
   assert.equal(tag, 'MEME');
 });
 
-test('indexed non-meme coins are TRACKED', () => {
+test('DEX / DeFi coins are tagged DEFI', () => {
   const tag = classifyHolding({
     address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
     symbol: 'JUP',
@@ -26,7 +26,41 @@ test('indexed non-meme coins are TRACKED', () => {
     valueUsd: 220,
     categories: ['Decentralized Exchange (DEX)', 'Solana Ecosystem'],
   });
+  assert.equal(tag, 'DEFI');
+});
+
+test('indexed coins with no matching class stay TRACKED', () => {
+  const tag = classifyHolding({
+    address: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3',
+    symbol: 'PYTH',
+    coinId: 'pyth-network',
+    valueUsd: 90,
+    categories: ['Oracle', 'Solana Ecosystem'],
+  });
   assert.equal(tag, 'TRACKED');
+});
+
+test('stablecoins and LSTs are verified even without a hardcoded mint', () => {
+  assert.equal(
+    classifyHolding({
+      address: 'JuprjznTrTs8YbYdUxYee1jR7BTvB1T7mFqRZekX7m1',
+      symbol: 'JupUSD',
+      coinId: 'jupusd',
+      valueUsd: 1500,
+      categories: ['Stablecoins'],
+    }),
+    'SAFE'
+  );
+  assert.equal(
+    classifyHolding({
+      address: 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn',
+      symbol: 'JitoSOL',
+      coinId: 'jito-staked-sol',
+      valueUsd: 800,
+      categories: ['Liquid Staking Tokens', 'Solana Ecosystem'],
+    }),
+    'SAFE'
+  );
 });
 
 test('issuer-managed mints stay verified', () => {

@@ -36,8 +36,10 @@ function holdingTagStyle(tag: HoldingTag): { tone: Tone; badge: string } {
       return { tone: 'emerald', badge: 'verified' }
     case 'MEME':
       return { tone: 'amber', badge: 'meme' }
+    case 'DEFI':
+      return { tone: 'blue', badge: 'defi' }
     case 'TRACKED':
-      return { tone: 'blue', badge: 'indexed' }
+      return { tone: 'neutral', badge: 'indexed' }
     case 'RISK':
       return { tone: 'red', badge: 'high risk' }
     default:

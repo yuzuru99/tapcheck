@@ -1,3 +1,4 @@
+import { assetClassFromCategories } from './assetClass.js';
 import type {
   BundleSignalSummary,
   RiskAssessment,
@@ -55,13 +56,19 @@ export function assessToken(params: {
   security: TokenSecurityMetrics;
   rwa: RwaSpreadMetrics | null;
   bundle?: BundleSignalSummary | null;
+  /** CoinGecko categories for this token, when we have them. */
+  categories?: string[] | null;
 }): RiskAssessment {
-  const { tokenAddress, security, rwa, bundle = null } = params;
+  const { tokenAddress, security, rwa, bundle = null, categories = null } = params;
   const isIssuerManaged = KNOWN_ISSUER_MANAGED_MINTS.has(tokenAddress);
   const isRwa = rwa !== null;
+  const assetClass = assetClassFromCategories(categories);
+  // Stablecoins and liquid-staking tokens keep their authority keys on purpose;
+  // scoring them with the memecoin model produced absurd "HIGH RISK" verdicts.
+  const isIssuerBacked = assetClass === 'STABLE' || assetClass === 'LST';
 
   // MODE A: RWA / Tokenized Stock or Verified Issuer-Managed Asset
-  if (isRwa || isIssuerManaged) {
+  if (isRwa || isIssuerManaged || isIssuerBacked) {
     let score = 92;
     const reasons: string[] = [];
 
@@ -84,7 +91,13 @@ export function assessToken(params: {
         }
       }
     } else {
-      reasons.push('Verified major or issuer-managed Solana asset.');
+      if (assetClass === 'STABLE') {
+        reasons.push('Recognised as a stablecoin (CoinGecko category) — mint/freeze authority is expected.');
+      } else if (assetClass === 'LST') {
+        reasons.push('Recognised as a liquid-staking token (CoinGecko category) — issuer-managed supply.');
+      } else {
+        reasons.push('Verified major or issuer-managed Solana asset.');
+      }
       if (security.mintAuthorityEnabled || security.freezeAuthorityEnabled) {
         reasons.push('Issuer-managed authority detected (expected for this asset).');
       }
