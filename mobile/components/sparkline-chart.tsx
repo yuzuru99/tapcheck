@@ -5,13 +5,15 @@ import { theme } from '@/constants/theme'
 interface SparklineChartProps {
   points: Array<{ timestamp: number; price: number }>
   positive?: boolean
+  /** Header label, e.g. "24H Price Trend" or "7D Price Trend". */
+  label?: string
 }
 
-export function SparklineChart({ points, positive = true }: SparklineChartProps) {
+export function SparklineChart({ points, positive = true, label = '24H Price Trend' }: SparklineChartProps) {
   if (points.length < 2) {
     return (
       <View style={styles.emptyBox}>
-        <Text style={styles.emptyText}>24H OHLCV chart unavailable for this token</Text>
+        <Text style={styles.emptyText}>Price chart unavailable for this token</Text>
       </View>
     )
   }
@@ -25,7 +27,7 @@ export function SparklineChart({ points, positive = true }: SparklineChartProps)
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
-        <Text style={styles.label}>24H Price Trend</Text>
+        <Text style={styles.label}>{label}</Text>
         <Text style={styles.range}>
           L ${min.toPrecision(4)} • H ${max.toPrecision(4)}
         </Text>

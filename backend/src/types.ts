@@ -156,6 +156,8 @@ export interface InspectResponse {
   memecoinIntel: MemecoinIntel;
   assessment: RiskAssessment;
   chart24h: ChartPoint[];
+  /** Hourly closes for the last 7 days. */
+  chart7d: ChartPoint[];
   endpointsUsed: EndpointStatus[];
   attribution: string;
   fetchedAt: string;

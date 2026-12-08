@@ -130,6 +130,7 @@ export interface InspectResponse {
     categoryLabel?: string | null
   }
   chart24h: Array<{ timestamp: number; price: number }>
+  chart7d?: Array<{ timestamp: number; price: number }>
   attribution: string
   fetchedAt: string
 }

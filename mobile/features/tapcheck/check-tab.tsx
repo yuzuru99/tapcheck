@@ -255,6 +255,7 @@ export function CheckTab({
   const [result, setResult] = useState<InspectResponse | null>(null)
   const [actionBanner, setActionBanner] = useState<string | null>(null)
   const [copiedCa, setCopiedCa] = useState(false)
+  const [chartRange, setChartRange] = useState<'24h' | '7d'>('24h')
   const [txSignature, setTxSignature] = useState<string | null>(null)
   const [signing, setSigning] = useState(false)
 
@@ -1054,10 +1055,25 @@ export function CheckTab({
             )
           })()}
 
-          <SparklineChart
-            points={result.chart24h}
-            positive={(result.token.priceChange24hPct ?? 0) >= 0}
-          />
+          <View style={{ gap: 8 }}>
+            <Segmented
+              items={[
+                { key: '24h' as const, label: '24H' },
+                { key: '7d' as const, label: '7D' },
+              ]}
+              value={chartRange}
+              onChange={setChartRange}
+            />
+            <SparklineChart
+              points={
+                chartRange === '7d' && result.chart7d && result.chart7d.length > 1
+                  ? result.chart7d
+                  : result.chart24h
+              }
+              positive={(result.token.priceChange24hPct ?? 0) >= 0}
+              label={chartRange === '7d' ? '7D Price Trend' : '24H Price Trend'}
+            />
+          </View>
 
           {result.memecoinIntel ? (
             <View style={styles.intelBox}>

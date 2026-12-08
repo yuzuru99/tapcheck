@@ -7,6 +7,7 @@ import { BASE58_REGEX, parseSolanaInput } from './parser.js';
 import { classifyHolding, NATIVE_SOL_ADDRESS } from './holdings.js';
 import { probeAmountRaw, probeSellRoute } from './jupiter.js';
 import { isEmptyMarket, parseMarketSnapshot } from './marketData.js';
+import { parseOhlcvRows, tailHours } from './chart.js';
 import { buildTelemetryRecord, type TelemetryInput } from './telemetryRecord.js';
 import { chooseIndexedMint, rankPools } from './search.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
@@ -249,6 +250,7 @@ function extractTokenInspectData(
   rwa: RwaSpreadMetrics | null;
   memecoinIntel: MemecoinIntel;
   chart24h: ChartPoint[];
+  chart7d: ChartPoint[];
 } {
   const infoData = asRecord(infoRaw?.data);
   const infoAttr = asRecord(infoData?.attributes);
@@ -335,17 +337,8 @@ function extractTokenInspectData(
   )
     ? (asRecord(asRecord(ohlcvRaw?.data)?.attributes)?.ohlcv_list as Array<unknown[]>)
     : [];
-  const chart24h: ChartPoint[] = [];
-  for (const row of ohlcvList) {
-    if (Array.isArray(row) && row.length >= 5) {
-      const ts = toFiniteNumber(row[0]);
-      const close = toFiniteNumber(row[4]);
-      if (ts !== null && close !== null) {
-        chart24h.push({ timestamp: ts, price: close });
-      }
-    }
-  }
-  chart24h.sort((a, b) => a.timestamp - b.timestamp);
+  const chart7d = parseOhlcvRows(ohlcvList);
+  const chart24h = tailHours(chart7d, 24);
 
   const poolNameStr = typeof primaryPoolAttr?.name === 'string' ? primaryPoolAttr.name : '';
   const inferredSymbol = poolNameStr.includes('/')
@@ -447,6 +440,7 @@ function extractTokenInspectData(
     rwa,
     memecoinIntel,
     chart24h,
+    chart7d,
   };
 }
 
@@ -755,6 +749,7 @@ app.get('/api/inspect', async (c) => {
     memecoinIntel: extracted.memecoinIntel,
     assessment,
     chart24h: extracted.chart24h,
+    chart7d: extracted.chart7d,
     endpointsUsed,
     attribution: COINGECKO_ATTRIBUTION,
     fetchedAt: new Date().toISOString(),

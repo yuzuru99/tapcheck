@@ -184,9 +184,13 @@ export class CoinGeckoClient {
     );
   }
 
+  /**
+   * 7 days of hourly candles. One request serves both the 24H and 7D charts
+   * (the 24H series is the tail of this list).
+   */
   getTokenOhlcvHour(tokenAddress: string) {
     return this.getJson<Record<string, unknown>>(
-      `/onchain/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/ohlcv/hour?aggregate=1&limit=24`,
+      `/onchain/networks/solana/tokens/${encodeURIComponent(tokenAddress)}/ohlcv/hour?aggregate=1&limit=168`,
       60_000
     );
   }
