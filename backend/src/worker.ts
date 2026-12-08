@@ -9,6 +9,15 @@ import { probeAmountRaw, probeSellRoute } from './jupiter.js';
 import { isEmptyMarket, parseMarketSnapshot } from './marketData.js';
 import { parseOhlcvRows, tailHours } from './chart.js';
 import { evaluateRadarRule, type RadarRuleLike } from './alertRules.js';
+import {
+  deleteRegistration,
+  isValidExpoToken,
+  listRegistrations,
+  sanitiseRules,
+  saveRegistration,
+  type KvStore,
+} from './watchStore.js';
+import { buildPushMessages, sendExpoPush, type FiredAlert } from './push.js';
 import { buildTelemetryRecord, type TelemetryInput } from './telemetryRecord.js';
 import { chooseIndexedMint, rankPools } from './search.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
@@ -48,6 +57,10 @@ export interface WorkerEnv {
     get(key: string): Promise<string | null>;
     put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
   };
+  /** KV namespace holding push registrations + their radar rules. */
+  WATCH_KV?: KvStore;
+  /** Shared secret required by /api/watch/scan (scheduler caller). */
+  CRON_SECRET?: string;
 }
 
 const COINGECKO_ATTRIBUTION = 'Data powered by CoinGecko API (https://www.coingecko.com)';
@@ -1364,6 +1377,128 @@ app.post('/api/radar/check', async (c) => {
     attribution: COINGECKO_ATTRIBUTION,
     checkedAt,
   });
+});
+
+/**
+ * Push registration + the scheduler entry point.
+ *
+ * Cloudflare Pages Functions cannot hold a cron trigger, so an external
+ * scheduler calls `/api/watch/scan` with `x-cron-secret`. Without WATCH_KV the
+ * endpoints answer 503 rather than silently dropping registrations.
+ */
+app.post('/api/watch/register', async (c) => {
+  const kv = c.env.WATCH_KV;
+  if (!kv) {
+    return c.json(
+      { error: 'WATCH_STORE_NOT_CONFIGURED', message: 'Push registrations need the WATCH_KV binding.' },
+      503
+    );
+  }
+  const body = asRecord(await c.req.json().catch(() => null));
+  const token = typeof body?.token === 'string' ? body.token.trim() : '';
+  if (!isValidExpoToken(token)) {
+    return c.json({ error: 'INVALID_PUSH_TOKEN', message: 'Expected an Expo push token.' }, 400);
+  }
+  const rules = sanitiseRules(body?.rules);
+  if (rules.length === 0) {
+    await deleteRegistration(kv, token);
+    return c.json({ registered: false, rules: 0 });
+  }
+  const saved = await saveRegistration(kv, token, rules, new Date());
+  return c.json({ registered: true, rules: saved.rules.length, updatedAt: saved.updatedAt });
+});
+
+app.delete('/api/watch/register', async (c) => {
+  const kv = c.env.WATCH_KV;
+  if (!kv) return c.json({ error: 'WATCH_STORE_NOT_CONFIGURED' }, 503);
+  const token = (c.req.query('token') ?? '').trim();
+  if (!isValidExpoToken(token)) {
+    return c.json({ error: 'INVALID_PUSH_TOKEN' }, 400);
+  }
+  await deleteRegistration(kv, token);
+  return c.json({ registered: false });
+});
+
+app.post('/api/watch/scan', async (c) => {
+  const secret = c.env.CRON_SECRET;
+  if (!secret) {
+    return c.json({ error: 'SCAN_NOT_CONFIGURED', message: 'CRON_SECRET is not set.' }, 503);
+  }
+  if (c.req.header('x-cron-secret') !== secret) {
+    return c.json({ error: 'UNAUTHORIZED' }, 401);
+  }
+  const kv = c.env.WATCH_KV;
+  if (!kv) {
+    return c.json({ error: 'WATCH_STORE_NOT_CONFIGURED' }, 503);
+  }
+  const cg = getCoinGeckoClient(c.env);
+  if (!cg.isConfigured()) {
+    return c.json({ error: 'COINGECKO_API_KEY_NOT_CONFIGURED' }, 503);
+  }
+
+  const registrations = await listRegistrations(kv);
+  if (registrations.length === 0) {
+    return c.json({ users: 0, rules: 0, pushed: 0, checkedAt: new Date().toISOString() });
+  }
+
+  // One pool read per token, shared by every user watching it.
+  const addresses = [...new Set(registrations.flatMap((reg) => reg.rules.map((r) => r.tokenAddress)))];
+  const needsSpread = registrations.some((reg) => reg.rules.some((r) => r.type === 'RWA_SPREAD_BELOW'));
+  const rwaMarketsRes = needsSpread ? await cg.getRwaMarkets() : { data: null, status: null };
+
+  const signals = new Map<string, { price: number | null; liquidityUsd: number | null }>();
+  for (const address of addresses) {
+    const poolsRes = await cg.getTokenPools(address);
+    const poolsArr = Array.isArray(poolsRes.data?.data)
+      ? (poolsRes.data.data as Array<Record<string, unknown>>)
+      : [];
+    const bestPool = selectDeepestPool(poolsArr);
+    signals.set(address, {
+      price: extractPoolPriceForToken(bestPool, address),
+      liquidityUsd: toFiniteNumber(asRecord(bestPool?.attributes)?.reserve_in_usd),
+    });
+  }
+
+  const checkedAt = new Date().toISOString();
+  let ruleCount = 0;
+  let pushed = 0;
+  for (const registration of registrations) {
+    const fired: FiredAlert[] = [];
+    for (const rule of registration.rules) {
+      ruleCount += 1;
+      const signal = signals.get(rule.tokenAddress) ?? { price: null, liquidityUsd: null };
+      let spreadPct: number | null = null;
+      if (rule.type === 'RWA_SPREAD_BELOW') {
+        const matched = (rwaMarketsRes.data ?? []).find((m) => {
+          const sym = typeof m.symbol === 'string' ? m.symbol.toLowerCase() : '';
+          const ruleSym = rule.symbol.toLowerCase();
+          return sym.length > 0 && sym === ruleSym;
+        });
+        const tmd = asRecord(matched?.tokenized_market_data);
+        const refPrice = toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matched?.current_price);
+        spreadPct = computeSpread(signal.price, refPrice).spreadPct;
+      }
+      const verdict = evaluateRadarRule(rule, {
+        price: signal.price,
+        liquidityUsd: signal.liquidityUsd,
+        spreadPct,
+      });
+      if (verdict.triggered) {
+        fired.push({
+          ruleId: rule.id,
+          symbol: rule.symbol,
+          tokenAddress: rule.tokenAddress,
+          message: verdict.message,
+        });
+      }
+    }
+    if (fired.length > 0) {
+      const ok = await sendExpoPush(buildPushMessages(registration.expoPushToken, fired));
+      if (ok) pushed += fired.length;
+    }
+  }
+
+  return c.json({ users: registrations.length, rules: ruleCount, pushed, checkedAt });
 });
 
 // Solana dApp Store required legal pages

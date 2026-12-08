@@ -17,6 +17,7 @@ import {
 import { loadRadarRules, saveRadarRules } from '@/services/watchlist-store'
 import { t, useLang } from '@/services/i18n'
 import { ensureRadarNotificationPermission } from '@/services/radar-notifications'
+import { syncRadarPush } from '@/services/push-register'
 import { registerRadarBackgroundTask } from '@/services/radar-task'
 
 type TabKey = 'check' | 'wallet' | 'radar'
@@ -92,7 +93,7 @@ export default function HomeScreen() {
       await saveRadarRules(next)
       // Ask for notification permission the first time a rule is armed, so the
       // background check can actually reach the user.
-      void ensureRadarNotificationPermission()
+      void ensureRadarNotificationPermission().then(() => syncRadarPush(next))
     },
     [hasSgt, rules],
   )
@@ -102,6 +103,7 @@ export default function HomeScreen() {
       const next = rules.filter((r) => r.id !== ruleId)
       setRules(next)
       await saveRadarRules(next)
+      void syncRadarPush(next)
     },
     [rules],
   )
