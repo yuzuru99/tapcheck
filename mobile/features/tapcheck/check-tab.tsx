@@ -573,6 +573,7 @@ export function CheckTab({
           <View style={styles.searchBox}>
             <Search size={16} color={theme.textDisabled} strokeWidth={2.4} />
             <TextInput
+              testID="check-input"
               placeholder={t('check.placeholder')}
               placeholderTextColor={theme.textMuted}
               value={input}
@@ -583,6 +584,7 @@ export function CheckTab({
               style={styles.searchInput}
             />
             <Pressable
+              testID="check-submit"
               style={({ pressed }) => [styles.checkBtn, pressed && { opacity: 0.85 }]}
               onPress={() => void runInspect(input)}
               accessibilityRole="button"
@@ -857,7 +859,7 @@ export function CheckTab({
             </Pressable>
           </View>
 
-          <View style={[styles.verdictBanner, { backgroundColor: verdictBg, borderColor: verdictColor }]}>
+          <View testID="verdict-banner" style={[styles.verdictBanner, { backgroundColor: verdictBg, borderColor: verdictColor }]}>
             <ScoreRing value={result.assessment.score} tone={verdictTone} size={44} thickness={3.5} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.verdictLabel, { color: verdictColor }]}>

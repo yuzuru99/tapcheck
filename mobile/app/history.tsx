@@ -123,6 +123,7 @@ export default function HistoryScreen() {
           entries.map((entry) => (
             <Pressable
               key={entry.address}
+              testID={`history-row-${entry.symbol}`}
               style={styles.row}
               accessibilityRole="button"
               accessibilityLabel={`Re-check ${entry.symbol}`}

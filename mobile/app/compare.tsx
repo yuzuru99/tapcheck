@@ -105,6 +105,7 @@ export default function CompareScreen() {
               return (
                 <Pressable
                   key={entry.address}
+                  testID={`compare-chip-${entry.symbol}`}
                   style={[styles.chip, selected && styles.chipActive]}
                   onPress={() => pick(entry.address)}
                   accessibilityRole="button"

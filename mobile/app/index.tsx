@@ -147,6 +147,7 @@ export default function HomeScreen() {
             </Text>
           </Pressable>
           <Pressable
+            testID="open-history"
             style={styles.headerBtn}
             onPress={() => router.push('/history')}
             accessibilityRole="button"

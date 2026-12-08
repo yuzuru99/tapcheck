@@ -1,0 +1,19 @@
+appId: com.tapcheck.seeker
+name: Inspect a token end to end
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Check before you tap"
+- tapOn:
+    id: "check-input"
+- inputText: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+- hideKeyboard
+- tapOn:
+    id: "check-submit"
+# The backend can take a few seconds (pool + holders + Jupiter probe).
+- extendedWaitUntil:
+    visible:
+      id: "verdict-banner"
+    timeout: 90000
+- assertVisible: ".*RISK.*"
+- assertVisible: "BONK"
