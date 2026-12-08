@@ -148,6 +148,29 @@ function toneColors(tone: BadgeTone): { fg: string; bg: string; border: string }
   }
 }
 
+/**
+ * Badge for the asset class the model actually used. Previously every non-RWA
+ * token was labelled "LONG-TAIL", so memecoins and DEX tokens looked identical.
+ */
+function assetClassTag(cls?: string): { label: string; tone: BadgeTone } {
+  switch (cls) {
+    case 'MEME':
+      return { label: 'MEME', tone: 'amber' }
+    case 'DEFI':
+      return { label: 'DEFI', tone: 'blue' }
+    case 'STABLE':
+      return { label: 'STABLE', tone: 'emerald' }
+    case 'LST':
+      return { label: 'LST', tone: 'purple' }
+    case 'WRAPPED':
+      return { label: 'WRAPPED', tone: 'neutral' }
+    case 'RWA':
+      return { label: 'RWA', tone: 'purple' }
+    default:
+      return { label: 'UNCLASSIFIED', tone: 'neutral' }
+  }
+}
+
 function TagPill({ label, tone }: { label: string; tone: BadgeTone }) {
   const c = toneColors(tone)
   return (
@@ -692,10 +715,13 @@ export function CheckTab({
                 <Text style={styles.tokenSymbol} numberOfLines={1}>
                   {result.token.symbol}
                 </Text>
-                <TagPill
-                  label={result.assessment.mode === 'RWA_FAIR_PRICE' ? 'RWA' : 'LONG-TAIL'}
-                  tone={result.assessment.mode === 'RWA_FAIR_PRICE' ? 'purple' : 'amber'}
-                />
+                {(() => {
+                  const cls = assetClassTag(result.assessment.assetClass)
+                  return <TagPill label={cls.label} tone={cls.tone} />
+                })()}
+                {result.assessment.launchpad ? (
+                  <TagPill label={result.assessment.launchpad.toUpperCase()} tone="neutral" />
+                ) : null}
               </View>
               <Text style={styles.tokenSub} numberOfLines={1}>
                 {result.token.name} · {formatAge(result.security.poolAgeMinutes)} ·{' '}
@@ -777,7 +803,7 @@ export function CheckTab({
               <Text style={styles.verdictSub}>
                 {result.assessment.mode === 'RWA_FAIR_PRICE'
                   ? 'Issuer authority · fair-price model · TapCheck'
-                  : 'Long-tail safety & bundle model · TapCheck'}
+                  : `${assetClassTag(result.assessment.assetClass).label} safety & bundle model · TapCheck`}
               </Text>
             </View>
           </View>

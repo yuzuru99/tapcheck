@@ -8,6 +8,23 @@
 
 export type AssetClass = 'STABLE' | 'LST' | 'WRAPPED' | 'RWA' | 'DEFI' | 'MEME' | 'UNKNOWN';
 
+export type Launchpad = 'pump.fun' | 'letsbonk';
+
+/**
+ * Which launchpad a token came from, based on CoinGecko's ecosystem categories
+ * and (as a fallback) the mint suffix that pump.fun-style factories append.
+ */
+export function deriveLaunchpad(categories: string[] | null | undefined, mint?: string | null): Launchpad | null {
+  const joined = (categories ?? []).join(' ').toLowerCase();
+  if (joined.includes('pump.fun')) return 'pump.fun';
+  if (joined.includes('letsbonk') || joined.includes("let's bonk")) return 'letsbonk';
+  if (mint) {
+    if (/pump$/.test(mint)) return 'pump.fun';
+    if (/bonk$/.test(mint) && mint.length > 40) return 'letsbonk';
+  }
+  return null;
+}
+
 export interface AssetSignals {
   categories?: string[] | null;
   symbol?: string | null;

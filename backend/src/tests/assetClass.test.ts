@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deriveAssetClass } from '../assetClass.js';
+import { deriveAssetClass, deriveLaunchpad } from '../assetClass.js';
 
 test('categories win and are matched case-insensitively', () => {
   assert.equal(deriveAssetClass({ categories: ['Stablecoins'] }), 'STABLE');
@@ -43,4 +43,12 @@ test('unknown assets stay unknown instead of defaulting to meme', () => {
 test('SOL and ETH themselves are not liquid staking tokens', () => {
   assert.equal(deriveAssetClass({ symbol: 'SOL' }), 'UNKNOWN');
   assert.equal(deriveAssetClass({ symbol: 'ETH' }), 'UNKNOWN');
+});
+
+test('launchpad comes from categories, then the mint suffix', () => {
+  assert.equal(deriveLaunchpad(['Pump.fun Ecosystem', 'Meme']), 'pump.fun');
+  assert.equal(deriveLaunchpad(['Solana Ecosystem'], '69LjZUUzxj3Cb3Fxeo1X4QpYEQTboApkhXTysPpbpump'), 'pump.fun');
+  assert.equal(deriveLaunchpad(['LetsBonk Ecosystem']), 'letsbonk');
+  assert.equal(deriveLaunchpad(['Solana Ecosystem'], 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'), null);
+  assert.equal(deriveLaunchpad(null, null), null);
 });

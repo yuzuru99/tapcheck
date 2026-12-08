@@ -1,3 +1,5 @@
+import type { AssetClass, Launchpad } from './assetClass.js';
+
 export type InspectMode = 'RWA_FAIR_PRICE' | 'LONG_TAIL_SAFETY';
 export type RiskVerdict = 'LOW_RISK' | 'MODERATE_RISK' | 'HIGH_RISK' | 'ISSUER_MANAGED';
 export type SpreadStatus = 'DISCOUNT' | 'FAIR' | 'SLIGHT_PREMIUM' | 'HIGH_PREMIUM' | 'UNAVAILABLE';
@@ -112,6 +114,10 @@ export interface RiskAssessment {
   hapticWarning: boolean;
   reasons: string[];
   disclaimer: string;
+  /** Asset class the model used (MEME, DEFI, STABLE, LST, WRAPPED, RWA, UNKNOWN). */
+  assetClass?: AssetClass;
+  /** Launchpad the mint came from, when CoinGecko or the mint suffix says so. */
+  launchpad?: Launchpad | null;
 }
 
 export interface ChartPoint {

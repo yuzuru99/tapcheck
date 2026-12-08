@@ -1,4 +1,4 @@
-import { deriveAssetClass, isIssuerBackedClass } from './assetClass.js';
+import { deriveAssetClass, deriveLaunchpad, isIssuerBackedClass } from './assetClass.js';
 import type {
   BundleSignalSummary,
   RiskAssessment,
@@ -86,6 +86,7 @@ export function assessToken(params: {
   // scoring them with the memecoin model produced absurd "HIGH RISK" verdicts.
   const isIssuerBacked = isIssuerBackedClass(assetClass);
   const isTokenisedEquity = assetClass === 'RWA';
+  const launchpad = deriveLaunchpad(categories, tokenAddress);
 
   // MODE A: RWA / Tokenized Stock or Verified Issuer-Managed Asset
   if (isRwa || isIssuerManaged || isIssuerBacked || isTokenisedEquity) {
@@ -162,6 +163,8 @@ export function assessToken(params: {
       hapticWarning,
       reasons,
       disclaimer: TAPCHECK_MODEL_DISCLAIMER,
+      assetClass: isRwa ? 'RWA' : assetClass,
+      launchpad,
     };
   }
 
@@ -322,6 +325,8 @@ export function assessToken(params: {
     mode: 'LONG_TAIL_SAFETY',
     verdict,
     score: clamped,
+    assetClass,
+    launchpad,
     hapticWarning:
       verdict === 'HIGH_RISK' ||
       bundle?.level === 'HIGH' ||

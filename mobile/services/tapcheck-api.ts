@@ -2,6 +2,7 @@ import { AppConfig } from '@/constants/app-config'
 
 export type InspectMode = 'RWA_FAIR_PRICE' | 'LONG_TAIL_SAFETY'
 export type RiskVerdict = 'LOW_RISK' | 'MODERATE_RISK' | 'HIGH_RISK' | 'ISSUER_MANAGED'
+export type AssetClass = 'STABLE' | 'LST' | 'WRAPPED' | 'RWA' | 'DEFI' | 'MEME' | 'UNKNOWN'
 export type SpreadStatus = 'DISCOUNT' | 'FAIR' | 'SLIGHT_PREMIUM' | 'HIGH_PREMIUM' | 'UNAVAILABLE'
 export type BadgeTone = 'emerald' | 'purple' | 'amber' | 'red' | 'blue' | 'neutral'
 
@@ -114,6 +115,8 @@ export interface InspectResponse {
     hapticWarning: boolean
     reasons: string[]
     disclaimer: string
+    assetClass?: AssetClass
+    launchpad?: 'pump.fun' | 'letsbonk' | null
   }
   chart24h: Array<{ timestamp: number; price: number }>
   attribution: string
