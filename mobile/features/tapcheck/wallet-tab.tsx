@@ -229,6 +229,8 @@ export function WalletTab({
         {signStatus ? (
           <Pressable
             disabled={!txSignature}
+            accessibilityRole="button"
+            accessibilityLabel="Open the signed transaction on Solscan"
             onPress={() => {
               if (txSignature) {
                 const clusterParam = isDevnet ? '?cluster=devnet' : ''
@@ -266,6 +268,8 @@ export function WalletTab({
         />
         <Pressable
           style={styles.walletGoBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Inspect the entered wallet address"
           onPress={() => {
             const clean = manualWalletInput.trim()
             if (clean) {
@@ -282,6 +286,8 @@ export function WalletTab({
       {inspectedWallet || manualWalletQuery ? (
         <Pressable
           style={[styles.previewToggle, { borderColor: theme.purple, backgroundColor: theme.purpleBg }]}
+          accessibilityRole="button"
+          accessibilityLabel="Return to the connected wallet"
           onPress={() => {
             onClearInspectedWallet()
             setManualWalletQuery(null)
@@ -295,6 +301,8 @@ export function WalletTab({
       ) : (
         <Pressable
           style={styles.previewToggle}
+          accessibilityRole="button"
+          accessibilityLabel={previewSample ? 'Return to the connected wallet' : 'View a sample active wallet'}
           onPress={() => setPreviewSample((v) => !v)}
         >
           <Text style={styles.previewToggleText}>

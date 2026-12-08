@@ -594,7 +594,12 @@ export function CheckTab({
           </View>
 
           {clipboardCandidate && clipboardCandidate !== input ? (
-            <Pressable style={styles.clipboardCallout} onPress={() => void runInspect(clipboardCandidate)}>
+            <Pressable
+              style={styles.clipboardCallout}
+              accessibilityRole="button"
+              accessibilityLabel="Inspect the address found on the clipboard"
+              onPress={() => void runInspect(clipboardCandidate)}
+            >
               <ClipboardPaste size={14} color={theme.emerald} strokeWidth={2.4} />
               <Text style={styles.clipboardText} numberOfLines={1}>
                 Clipboard: {clipboardCandidate.slice(0, 16)}… — tap to inspect
@@ -1186,6 +1191,8 @@ export function CheckTab({
                           key={w.address}
                           style={styles.walletCardRow}
                           disabled={w.address.length < 32}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Inspect wallet ${w.address.slice(0, 6)}`}
                           onPress={() => {
                             if (w.address.length >= 32) onInspectWallet(w.address)
                           }}
@@ -1244,6 +1251,8 @@ export function CheckTab({
                           key={`${h.rank}-${h.address}`}
                           style={styles.walletCardRow}
                           disabled={!canInspect}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Inspect holder wallet ${h.address.slice(0, 6)}`}
                           onPress={() => {
                             if (canInspect) onInspectWallet(h.address)
                           }}
@@ -1295,6 +1304,8 @@ export function CheckTab({
             <View style={styles.utilityRow}>
               <Pressable
                 style={styles.utilityBtn}
+                accessibilityRole="button"
+                accessibilityLabel={result.rwa ? 'Alert when spread is 0.5% or less' : 'Alert when liquidity drops 20%'}
                 onPress={() => void handleQuickAlert(result.rwa ? 'spread' : 'lp')}
               >
                 <Text style={styles.utilityBtnText}>
@@ -1303,12 +1314,16 @@ export function CheckTab({
               </Pressable>
               <Pressable
                 style={styles.utilityBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Alert when price drops 10%"
                 onPress={() => void handleQuickAlert('dip')}
               >
                 <Text style={styles.utilityBtnText}>+ Dip -10%</Text>
               </Pressable>
               <Pressable
                 style={styles.utilityBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Alert when price rises 25%"
                 onPress={() => void handleQuickAlert('pump')}
               >
                 <Text style={styles.utilityBtnText}>+ Pump +25%</Text>
@@ -1319,6 +1334,8 @@ export function CheckTab({
           <Pressable
             style={styles.primaryBtn}
             disabled={signing}
+            accessibilityRole="button"
+            accessibilityLabel={result?.rwa ? 'Verify the fair-price check on-chain' : 'Sign the on-chain verify memo'}
             onPress={() => void handleSwapOrVerify()}
           >
             <Text style={styles.primaryBtnText}>
@@ -1333,6 +1350,8 @@ export function CheckTab({
           {actionBanner ? (
             <Pressable
               disabled={!txSignature}
+              accessibilityRole="button"
+              accessibilityLabel="Open the signed transaction on Solscan"
               onPress={() => {
                 if (txSignature) {
                   void WebBrowser.openBrowserAsync(
@@ -1356,7 +1375,11 @@ export function CheckTab({
         <View style={styles.card}>
           <View style={styles.cardTopBar}>
             <Text style={styles.sectionHeading}>Explore by Category</Text>
-            <Pressable onPress={() => void handleManualRefresh()}>
+            <Pressable
+              onPress={() => void handleManualRefresh()}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh the discovery feed"
+            >
               <Text style={styles.backText}>{refreshing ? 'Refreshing...' : '↻ Refresh Feed'}</Text>
             </Pressable>
           </View>
@@ -1425,6 +1448,8 @@ export function CheckTab({
                 <Pressable
                   style={styles.loadMoreBtn}
                   disabled={loadingMore}
+                  accessibilityRole="button"
+                  accessibilityLabel="Load more tokens"
                   onPress={() => void handleLoadMore()}
                 >
                   {loadingMore ? (

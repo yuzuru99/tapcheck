@@ -136,7 +136,12 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
         </View>
 
         {!autoCheckOn ? (
-          <Pressable style={styles.enableBtn} onPress={() => void handleEnableAlerts()}>
+          <Pressable
+            style={styles.enableBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Enable radar notifications"
+            onPress={() => void handleEnableAlerts()}
+          >
             <BellRing size={13} color={theme.emerald} strokeWidth={2.4} />
             <Text style={styles.enableBtnText}>Enable radar notifications</Text>
           </Pressable>
@@ -254,7 +259,11 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
         <View style={styles.card}>
           <View style={styles.ruleTop}>
             <Text style={styles.emptyTitle}>Alert log ({alertLog.length})</Text>
-            <Pressable onPress={() => void handleClearLog()}>
+            <Pressable
+              onPress={() => void handleClearLog()}
+              accessibilityRole="button"
+              accessibilityLabel="Clear the radar alert log"
+            >
               <Text style={styles.removeText}>Clear</Text>
             </Pressable>
           </View>
