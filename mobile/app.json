@@ -44,6 +44,16 @@
               "scheme": "https",
               "host": "solscan.io",
               "pathPrefix": "/token/"
+            },
+            {
+              "scheme": "https",
+              "host": "gmgn.ai",
+              "pathPrefix": "/sol/token/"
+            },
+            {
+              "scheme": "https",
+              "host": "photon-sol.tinyastro.io",
+              "pathPrefix": "/en/lp/"
             }
           ]
         }
