@@ -148,12 +148,14 @@ app.use('/api/*', async (c, next) => {
     c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ??
     'local';
   if (await isRateLimited(c.env, ip)) {
+    // Tell clients when they may retry instead of letting them hammer the edge.
     return c.json(
       {
         error: 'RATE_LIMITED',
         message: 'Too many requests. Please wait a moment and try again.',
       },
-      429
+      429,
+      { 'Retry-After': String(Math.ceil(RATE_WINDOW_MS / 1000)) }
     );
   }
   await next();
@@ -735,6 +737,9 @@ app.get('/api/inspect', async (c) => {
     attribution: COINGECKO_ATTRIBUTION,
     fetchedAt: new Date().toISOString(),
   };
+  // Upstream results are cached server-side, so a short edge cache keeps repeat
+  // opens from spending CoinGecko quota (and shields the card from bursts).
+  c.header('Cache-Control', 'public, max-age=15, s-maxage=30');
 
   return c.json(payload);
 });
