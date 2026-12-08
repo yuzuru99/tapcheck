@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react-native'
 import { Pill } from '@/components/ui/pill'
+import { t, useLang, type Lang } from '@/services/i18n'
 import { AppConfig } from '@/constants/app-config'
 import { radius, space, theme, type as typeScale, type Tone } from '@/constants/theme'
 
@@ -41,6 +42,7 @@ const PILLARS: { icon: React.ReactNode; tone: Tone; title: string; body: string 
 
 export default function AboutScreen() {
   const router = useRouter()
+  const [lang, setLang] = useLang()
 
   const openUrl = (path: string) => {
     void WebBrowser.openBrowserAsync(`${AppConfig.apiBaseUrl}${path}`)
@@ -91,6 +93,32 @@ export default function AboutScreen() {
               </View>
             </View>
           ))}
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>{t('about.language')}</Text>
+          <View style={styles.langRow}>
+            {([
+              { key: 'id' as Lang, label: 'Bahasa Indonesia' },
+              { key: 'en' as Lang, label: 'English' },
+            ]).map((opt) => {
+              const active = lang === opt.key
+              return (
+                <Pressable
+                  key={opt.key}
+                  style={[styles.langBtn, active && styles.langBtnActive]}
+                  onPress={() => setLang(opt.key)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={opt.label}
+                >
+                  <Text style={[styles.langBtnText, active && styles.langBtnTextActive]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              )
+            })}
+          </View>
         </View>
 
         <View style={styles.card}>
@@ -242,6 +270,19 @@ const styles = StyleSheet.create({
     paddingTop: space.md,
   },
   linkText: { color: theme.text, fontSize: typeScale.body, fontWeight: '700', flex: 1 },
+  langRow: { flexDirection: 'row', gap: 8 },
+  langBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: theme.border,
+    backgroundColor: theme.surfaceElevated,
+    alignItems: 'center',
+  },
+  langBtnActive: { borderColor: theme.emerald, backgroundColor: 'rgba(20, 241, 149, 0.12)' },
+  langBtnText: { color: theme.textMuted, fontSize: 12, fontWeight: '700' },
+  langBtnTextActive: { color: theme.emerald },
   disclaimer: { color: theme.textDisabled, fontSize: typeScale.micro, lineHeight: 15 },
   creditCard: {
     flexDirection: 'row',

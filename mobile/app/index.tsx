@@ -1,6 +1,6 @@
 import * as Linking from 'expo-linking'
-import { useRouter } from 'expo-router'
-import { Info, RefreshCw, ShieldCheck, Wallet as WalletIcon, Radar as RadarIcon } from 'lucide-react-native'
+import { useLocalSearchParams, useRouter } from 'expo-router'
+import { History as HistoryIcon, Info, RefreshCw, ShieldCheck, Wallet as WalletIcon, Radar as RadarIcon } from 'lucide-react-native'
 import React, { useCallback, useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
@@ -15,6 +15,7 @@ import {
   type RadarRule,
 } from '@/services/tapcheck-api'
 import { loadRadarRules, saveRadarRules } from '@/services/watchlist-store'
+import { t, useLang } from '@/services/i18n'
 import { ensureRadarNotificationPermission } from '@/services/radar-notifications'
 import { registerRadarBackgroundTask } from '@/services/radar-task'
 
@@ -29,6 +30,9 @@ export default function HomeScreen() {
   const [rules, setRules] = useState<RadarRule[]>([])
   const [hasSgt, setHasSgt] = useState(false)
   const router = useRouter()
+  useLang() // re-render labels when the language changes
+  // History screen re-runs a check by navigating back with ?q=<mint>&t=<nonce>.
+  const routeParams = useLocalSearchParams<{ q?: string; t?: string }>()
 
   // Network chip in the header is live: it reads the app's selected cluster and
   // tapping it switches Devnet <-> Mainnet (same switch the MWA connect uses).
@@ -39,6 +43,14 @@ export default function HomeScreen() {
     const next = networks.find((n) => n.id !== selectedNetwork.id)
     if (next) setSelectedNetwork(next)
   }, [networks, selectedNetwork.id, setSelectedNetwork])
+
+  useEffect(() => {
+    const q = typeof routeParams.q === 'string' ? routeParams.q : null
+    if (!q || q.length === 0) return
+    setExternalQuery(q)
+    setInspectedWallet(null)
+    setTab('check')
+  }, [routeParams.q, routeParams.t])
 
   useEffect(() => {
     void loadRadarRules().then(setRules)
@@ -117,6 +129,14 @@ export default function HomeScreen() {
           </Pressable>
           <Pressable
             style={styles.headerBtn}
+            onPress={() => router.push('/history')}
+            accessibilityRole="button"
+            accessibilityLabel="Check history"
+          >
+            <HistoryIcon size={15} color={theme.textMuted} strokeWidth={2.2} />
+          </Pressable>
+          <Pressable
+            style={styles.headerBtn}
             onPress={triggerRefresh}
             accessibilityRole="button"
             accessibilityLabel="Refresh data"
@@ -173,9 +193,9 @@ export default function HomeScreen() {
       <View style={styles.tabBar}>
         {(
           [
-            { key: 'check', label: 'Check', Icon: ShieldCheck },
-            { key: 'wallet', label: 'Wallet', Icon: WalletIcon },
-            { key: 'radar', label: 'Radar', Icon: RadarIcon },
+            { key: 'check', label: t('tab.check'), Icon: ShieldCheck },
+            { key: 'wallet', label: t('tab.wallet'), Icon: WalletIcon },
+            { key: 'radar', label: t('tab.radar'), Icon: RadarIcon },
           ] as const
         ).map(({ key, label, Icon }) => {
           const active = tab === key

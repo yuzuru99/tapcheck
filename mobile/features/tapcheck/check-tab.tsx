@@ -9,12 +9,14 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native'
 import { SparklineChart } from '@/components/sparkline-chart'
+import { t, useLang, verdictText } from '@/services/i18n'
 import {
   ArrowRight,
   ChevronLeft,
@@ -110,16 +112,7 @@ function relativeTime(iso: string): string {
 }
 
 function verdictLabel(verdict: RecentCheckedToken['verdict']): string {
-  switch (verdict) {
-    case 'HIGH_RISK':
-      return 'high risk'
-    case 'MODERATE_RISK':
-      return 'moderate'
-    case 'ISSUER_MANAGED':
-      return 'issuer managed'
-    default:
-      return 'verified safe'
-  }
+  return verdictText(verdict)
 }
 
 function formatUsd(val: number | null): string {
@@ -202,6 +195,7 @@ export function CheckTab({
   onAddRadarRule,
   onInspectWallet,
 }: CheckTabProps) {
+  useLang() // re-render labels when the language changes
   const { account, connect, sendTransactions } = useSeekerWallet()
   const { selectedNetwork } = useNetwork()
   const isDevnet = selectedNetwork.id.includes('devnet')
@@ -328,8 +322,11 @@ export function CheckTab({
       const nextHistory = await recordRecentChecked({
         address: data.token.address,
         symbol: data.token.symbol,
+        name: data.token.name,
         score: data.assessment.score,
         verdict: data.assessment.verdict,
+        mode: data.assessment.mode,
+        priceUsd: data.token.priceUsd,
         checkedAt: data.fetchedAt,
       })
       setRecentChecked(nextHistory)
@@ -371,6 +368,24 @@ export function CheckTab({
       onConsumeExternalQuery()
     }
   }, [externalQuery, onConsumeExternalQuery, runInspect])
+
+  const handleShareResult = async () => {
+    if (!result) return
+    const a = result.assessment
+    const lines = [
+      `${result.token.symbol} — TapCheck ${a.verdict.replace('_', ' ')} · ${a.score}/100`,
+      result.token.name,
+      `CA: ${result.token.address}`,
+    ]
+    if (result.security.transferFeeBps)
+      lines.push(`Transfer fee: ${result.security.transferFeeBps / 100}%`)
+    if (result.security.sellable === false) lines.push('SELL ROUTE: none found (honeypot risk)')
+    const top = a.reasons.slice(0, 3)
+    if (top.length > 0) lines.push('', ...top.map((r) => `• ${r}`))
+    lines.push('', 'Checked with TapCheck · data by CoinGecko')
+    await Share.share({ message: lines.join('\n') })
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+  }
 
   const handleCopyCa = () => {
     if (!result?.token.address) return
@@ -511,15 +526,13 @@ export function CheckTab({
         <View style={styles.hero}>
           <View style={styles.heroGlow} pointerEvents="none" />
           <Text style={styles.heroKicker}>PRE-TRADE SAFETY</Text>
-          <Text style={styles.heroTitle}>Check before you tap</Text>
-          <Text style={styles.heroSub}>
-            Long-tail bundle & authority model · RWA fair-price spread
-          </Text>
+          <Text style={styles.heroTitle}>{t('check.heroTitle')}</Text>
+          <Text style={styles.heroSub}>{t('check.heroBody')}</Text>
 
           <View style={styles.searchBox}>
             <Search size={16} color={theme.textDisabled} strokeWidth={2.4} />
             <TextInput
-              placeholder="Ticker, CA, pool URL or .skr"
+              placeholder={t('check.placeholder')}
               placeholderTextColor={theme.textMuted}
               value={input}
               onChangeText={setInput}
@@ -709,7 +722,20 @@ export function CheckTab({
           </View>
 
           <View style={styles.utilityRow}>
-            <Pressable style={styles.utilityBtn} onPress={handleCopyCa}>
+            <Pressable
+              style={styles.utilityBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Share this result"
+              onPress={() => void handleShareResult()}
+            >
+              <Text style={styles.utilityBtnText}>Share ↗</Text>
+            </Pressable>
+            <Pressable
+              style={styles.utilityBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Copy contract address"
+              onPress={handleCopyCa}
+            >
               <Text style={styles.utilityBtnText}>
                 {copiedCa
                   ? '✓ CA Copied!'
@@ -718,6 +744,8 @@ export function CheckTab({
             </Pressable>
             <Pressable
               style={styles.utilityBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Open on Solscan"
               onPress={() =>
                 void WebBrowser.openBrowserAsync(
                   `https://solscan.io/token/${encodeURIComponent(result.token.address)}`,
@@ -728,6 +756,8 @@ export function CheckTab({
             </Pressable>
             <Pressable
               style={styles.utilityBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Open on DexScreener"
               onPress={() =>
                 void WebBrowser.openBrowserAsync(
                   `https://dexscreener.com/solana/${encodeURIComponent(result.token.primaryPoolAddress ?? result.token.address)}`,
@@ -742,7 +772,7 @@ export function CheckTab({
             <ScoreRing value={result.assessment.score} tone={verdictTone} size={44} thickness={3.5} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.verdictLabel, { color: verdictColor }]}>
-                {result.assessment.verdict.replace('_', ' ')}
+                {verdictText(result.assessment.verdict)}
               </Text>
               <Text style={styles.verdictSub}>
                 {result.assessment.mode === 'RWA_FAIR_PRICE'
