@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router'
-import { ChevronLeft, History, Trash2 } from 'lucide-react-native'
+import { ChevronLeft, GitCompare, History, Trash2 } from 'lucide-react-native'
 import React, { useCallback, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useFocusEffect } from 'expo-router'
@@ -96,6 +96,25 @@ export default function HistoryScreen() {
           </View>
         </View>
 
+        {entries.length >= 2 ? (
+          <Pressable
+            style={styles.compareBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Compare the two most recent checks"
+            onPress={() =>
+              router.push({
+                pathname: '/compare',
+                params: { a: entries[0].address, b: entries[1].address },
+              })
+            }
+          >
+            <GitCompare size={14} color={theme.emerald} strokeWidth={2.4} />
+            <Text style={styles.compareText}>
+              Compare {entries[0].symbol} vs {entries[1].symbol}
+            </Text>
+          </Pressable>
+        ) : null}
+
         {!loaded ? (
           <Text style={styles.empty}>Loading…</Text>
         ) : entries.length === 0 ? (
@@ -178,6 +197,18 @@ const styles = StyleSheet.create({
   },
   introTitle: { color: theme.text, fontSize: 13, fontWeight: '800' },
   introBody: { color: theme.textMuted, fontSize: 11, lineHeight: 15 },
+  compareBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(20, 241, 149, 0.10)',
+    borderWidth: 1,
+    borderColor: theme.emerald,
+    borderRadius: radius.lg,
+    paddingVertical: 10,
+    paddingHorizontal: space.md,
+  },
+  compareText: { color: theme.emerald, fontSize: 12, fontWeight: '800' },
   empty: { color: theme.textMuted, fontSize: 12, textAlign: 'center', paddingVertical: space.xl },
   row: {
     backgroundColor: theme.surface,
