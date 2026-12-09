@@ -1,0 +1,1671 @@
+diff --git a/backend/src/push.ts b/backend/src/push.ts
+new file mode 100644
+index 0000000..ea1290c
+--- /dev/null
++++ b/backend/src/push.ts
+@@ -0,0 +1,66 @@
++/**
++ * Expo push payloads for radar alerts.
++ *
++ * Payload construction is pure so the message shape is testable; the single
++ * `sendExpoPush` helper performs the HTTP call.
++ */
++
++export interface FiredAlert {
++  ruleId: string;
++  symbol: string;
++  tokenAddress: string;
++  message: string;
++}
++
++export interface ExpoPushMessage {
++  to: string;
++  title: string;
++  body: string;
++  sound: 'default';
++  data: { type: 'radar_alert'; tokenAddress: string; ruleId: string };
++  channelId: string;
++}
++
++export const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
++/** Android channel created by the app (expo-notifications plugin config). */
++export const ANDROID_CHANNEL_ID = 'radar-alerts';
++
++export function buildPushMessages(token: string, alerts: FiredAlert[]): ExpoPushMessage[] {
++  return alerts.map((alert) => ({
++    to: token,
++    title: `${alert.symbol} radar alert`,
++    body: alert.message,
++    sound: 'default' as const,
++    data: { type: 'radar_alert' as const, tokenAddress: alert.tokenAddress, ruleId: alert.ruleId },
++    channelId: ANDROID_CHANNEL_ID,
++  }));
++}
++
++/** Sends the batch; returns false when Expo rejects the request. */
++export async function sendExpoPush(messages: ExpoPushMessage[]): Promise<boolean> {
++  if (messages.length === 0) return true;
++  try {
++    const res = await fetch(EXPO_PUSH_ENDPOINT, {
++      method: 'POST',
++      headers: { 'content-type': 'application/json', accept: 'application/json' },
++      body: JSON.stringify(messages),
++    });
++    return res.ok;
++  } catch {
++    return false;
++  }
++}
++
++/** Alerts are only pushed for rules that actually fired. */
++export function firedOnly<T extends { triggered: boolean; message: string }>(
++  results: Array<T & { ruleId: string; symbol: string; tokenAddress: string }>
++): FiredAlert[] {
++  return results
++    .filter((result) => result.triggered)
++    .map((result) => ({
++      ruleId: result.ruleId,
++      symbol: result.symbol,
++      tokenAddress: result.tokenAddress,
++      message: result.message,
++    }));
++}
+diff --git a/backend/src/tests/watchStore.test.ts b/backend/src/tests/watchStore.test.ts
+new file mode 100644
+index 0000000..a0ca543
+--- /dev/null
++++ b/backend/src/tests/watchStore.test.ts
+@@ -0,0 +1,91 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  deleteRegistration,
++  isValidExpoToken,
++  listRegistrations,
++  sanitiseRules,
++  saveRegistration,
++  type KvStore,
++  type WatchRule,
++} from '../watchStore.js';
++import { buildPushMessages, firedOnly } from '../push.js';
++
++function fakeKv(): KvStore & { dump(): Map<string, string> } {
++  const map = new Map<string, string>();
++  return {
++    dump: () => map,
++    async get(key) {
++      return map.get(key) ?? null;
++    },
++    async put(key, value) {
++      map.set(key, value);
++    },
++    async delete(key) {
++      map.delete(key);
++    },
++    async list({ prefix = '', limit = 1000 } = {}) {
++      return { keys: [...map.keys()].filter((k) => k.startsWith(prefix)).slice(0, limit).map((name) => ({ name })) };
++    },
++  };
++}
++
++const rule: WatchRule = {
++  id: 'r1',
++  tokenAddress: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
++  symbol: 'BONK',
++  type: 'PRICE_ABOVE',
++  threshold: 0.000001,
++};
++
++test('Expo push tokens are validated, junk is rejected', () => {
++  assert.equal(isValidExpoToken('ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]'), true);
++  assert.equal(isValidExpoToken('ExpoPushToken[abcDEF123_-]'), true);
++  assert.equal(isValidExpoToken('not-a-token'), false);
++  assert.equal(isValidExpoToken(undefined), false);
++  assert.equal(isValidExpoToken(''), false);
++});
++
++test('rules are sanitised: bad entries dropped, list capped', () => {
++  const many = Array.from({ length: 40 }, (_, i) => ({ ...rule, id: `r${i}` }));
++  assert.equal(sanitiseRules(many).length, 25);
++  const mixed = sanitiseRules([rule, { id: 'x', type: 'NOPE' }, null, { ...rule, threshold: 'high' }]);
++  assert.equal(mixed.length, 1);
++  assert.equal(mixed[0].symbol, 'BONK');
++  assert.equal(sanitiseRules('nope').length, 0);
++});
++
++test('registrations round-trip through the store', async () => {
++  const kv = fakeKv();
++  const token = 'ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]';
++  await saveRegistration(kv, token, [rule], new Date('2026-12-08T10:00:00Z'));
++  const listed = await listRegistrations(kv);
++  assert.equal(listed.length, 1);
++  assert.equal(listed[0].expoPushToken, token);
++  assert.equal(listed[0].rules.length, 1);
++  assert.equal(listed[0].updatedAt, '2026-12-08T10:00:00.000Z');
++
++  await deleteRegistration(kv, token);
++  assert.equal((await listRegistrations(kv)).length, 0);
++});
++
++test('corrupt entries are skipped, not thrown', async () => {
++  const kv = fakeKv();
++  await kv.put('watch:broken', '{not json');
++  await saveRegistration(kv, 'ExponentPushToken[yyyyyyyyyyyyyyyyyyyyyy]', [rule], new Date());
++  const listed = await listRegistrations(kv);
++  assert.equal(listed.length, 1);
++});
++
++test('push payload carries the rule and the app channel', () => {
++  const fired = firedOnly([
++    { ruleId: 'r1', symbol: 'BONK', tokenAddress: 'addr', triggered: true, message: 'BONK broke above $1.9e-6' },
++    { ruleId: 'r2', symbol: 'BONK', tokenAddress: 'addr', triggered: false, message: 'quiet' },
++  ]);
++  assert.equal(fired.length, 1);
++  const [message] = buildPushMessages('ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]', fired);
++  assert.equal(message.title, 'BONK radar alert');
++  assert.equal(message.body, 'BONK broke above $1.9e-6');
++  assert.equal(message.channelId, 'radar-alerts');
++  assert.deepEqual(message.data, { type: 'radar_alert', tokenAddress: 'addr', ruleId: 'r1' });
++});
+diff --git a/backend/src/watchStore.ts b/backend/src/watchStore.ts
+new file mode 100644
+index 0000000..97c2404
+--- /dev/null
++++ b/backend/src/watchStore.ts
+@@ -0,0 +1,108 @@
++/**
++ * Push registration store.
++ *
++ * Registrations live in KV (`WATCH_KV`); without the binding the endpoints
++ * answer 503 instead of pretending to save. All logic is written against a
++ * minimal KV interface so it can be tested with a fake.
++ */
++
++export interface WatchRule {
++  id: string;
++  tokenAddress: string;
++  symbol: string;
++  type: 'LP_DROP_PCT' | 'PRICE_BELOW' | 'PRICE_ABOVE' | 'RWA_SPREAD_BELOW';
++  threshold: number;
++  baselineLiquidityUsd?: number;
++}
++
++export interface WatchRegistration {
++  expoPushToken: string;
++  rules: WatchRule[];
++  updatedAt: string;
++}
++
++export interface KvStore {
++  get(key: string): Promise<string | null>;
++  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
++  delete(key: string): Promise<void>;
++  list(options?: { prefix?: string; limit?: number }): Promise<{ keys: Array<{ name: string }> }>;
++}
++
++export const WATCH_PREFIX = 'watch:';
++export const MAX_RULES = 25;
++/** Expo push tokens look like ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]. */
++export const EXPO_TOKEN_PATTERN = /^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,}\]$/;
++
++export function isValidExpoToken(token: unknown): token is string {
++  return typeof token === 'string' && EXPO_TOKEN_PATTERN.test(token.trim());
++}
++
++export function sanitiseRules(input: unknown): WatchRule[] {
++  if (!Array.isArray(input)) return [];
++  const allowed = new Set(['LP_DROP_PCT', 'PRICE_BELOW', 'PRICE_ABOVE', 'RWA_SPREAD_BELOW']);
++  const rules: WatchRule[] = [];
++  for (const raw of input.slice(0, MAX_RULES)) {
++    if (!raw || typeof raw !== 'object') continue;
++    const rule = raw as Record<string, unknown>;
++    if (
++      typeof rule.id !== 'string' ||
++      typeof rule.tokenAddress !== 'string' ||
++      typeof rule.symbol !== 'string' ||
++      typeof rule.threshold !== 'number' ||
++      !Number.isFinite(rule.threshold) ||
++      typeof rule.type !== 'string' ||
++      !allowed.has(rule.type)
++    ) {
++      continue;
++    }
++    rules.push({
++      id: rule.id.slice(0, 80),
++      tokenAddress: rule.tokenAddress,
++      symbol: rule.symbol.slice(0, 20),
++      type: rule.type as WatchRule['type'],
++      threshold: rule.threshold,
++      baselineLiquidityUsd:
++        typeof rule.baselineLiquidityUsd === 'number' && Number.isFinite(rule.baselineLiquidityUsd)
++          ? rule.baselineLiquidityUsd
++          : undefined,
++    });
++  }
++  return rules;
++}
++
++export function registrationKey(token: string): string {
++  return `${WATCH_PREFIX}${token}`;
++}
++
++export async function saveRegistration(
++  kv: KvStore,
++  token: string,
++  rules: WatchRule[],
++  now: Date
++): Promise<WatchRegistration> {
++  const registration: WatchRegistration = { expoPushToken: token, rules, updatedAt: now.toISOString() };
++  await kv.put(registrationKey(token), JSON.stringify(registration));
++  return registration;
++}
++
++export async function deleteRegistration(kv: KvStore, token: string): Promise<void> {
++  await kv.delete(registrationKey(token));
++}
++
++export async function listRegistrations(kv: KvStore, limit = 500): Promise<WatchRegistration[]> {
++  const listed = await kv.list({ prefix: WATCH_PREFIX, limit });
++  const out: WatchRegistration[] = [];
++  for (const key of listed.keys) {
++    const raw = await kv.get(key.name);
++    if (!raw) continue;
++    try {
++      const parsed = JSON.parse(raw) as WatchRegistration;
++      if (parsed && typeof parsed.expoPushToken === 'string' && Array.isArray(parsed.rules)) {
++        out.push(parsed);
++      }
++    } catch {
++      // skip corrupt entries
++    }
++  }
++  return out;
++}
+diff --git a/backend/src/worker.ts b/backend/src/worker.ts
+index 04851eb..f5d9676 100644
+--- a/backend/src/worker.ts
++++ b/backend/src/worker.ts
+@@ -9,6 +9,15 @@ import { probeAmountRaw, probeSellRoute } from './jupiter.js';
+ import { isEmptyMarket, parseMarketSnapshot } from './marketData.js';
+ import { parseOhlcvRows, tailHours } from './chart.js';
+ import { evaluateRadarRule, type RadarRuleLike } from './alertRules.js';
++import {
++  deleteRegistration,
++  isValidExpoToken,
++  listRegistrations,
++  sanitiseRules,
++  saveRegistration,
++  type KvStore,
++} from './watchStore.js';
++import { buildPushMessages, sendExpoPush, type FiredAlert } from './push.js';
+ import { buildTelemetryRecord, type TelemetryInput } from './telemetryRecord.js';
+ import { chooseIndexedMint, rankPools } from './search.js';
+ import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
+@@ -48,6 +57,10 @@ export interface WorkerEnv {
+     get(key: string): Promise<string | null>;
+     put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+   };
++  /** KV namespace holding push registrations + their radar rules. */
++  WATCH_KV?: KvStore;
++  /** Shared secret required by /api/watch/scan (scheduler caller). */
++  CRON_SECRET?: string;
+ }
+ 
+ const COINGECKO_ATTRIBUTION = 'Data powered by CoinGecko API (https://www.coingecko.com)';
+@@ -1366,6 +1379,129 @@ app.post('/api/radar/check', async (c) => {
+   });
+ });
+ 
++/**
++ * Push registration + the scheduler entry point.
++ *
++ * Cloudflare Pages Functions cannot hold a cron trigger, so an external
++ * scheduler calls `/api/watch/scan` with `x-cron-secret`. Without WATCH_KV the
++ * endpoints answer 503 rather than silently dropping registrations.
++ */
++app.post('/api/watch/register', async (c) => {
++  const kv = c.env.WATCH_KV;
++  if (!kv) {
++    return c.json(
++      { error: 'WATCH_STORE_NOT_CONFIGURED', message: 'Push registrations need the WATCH_KV binding.' },
++      503
++    );
++  }
++  const body = asRecord(await c.req.json().catch(() => null));
++  const token = typeof body?.token === 'string' ? body.token.trim() : '';
++  if (!isValidExpoToken(token)) {
++    return c.json({ error: 'INVALID_PUSH_TOKEN', message: 'Expected an Expo push token.' }, 400);
++  }
++  const rules = sanitiseRules(body?.rules);
++  if (rules.length === 0) {
++    await deleteRegistration(kv, token);
++    return c.json({ registered: false, rules: 0 });
++  }
++  const saved = await saveRegistration(kv, token, rules, new Date());
++  return c.json({ registered: true, rules: saved.rules.length, updatedAt: saved.updatedAt });
++});
++
++app.delete('/api/watch/register', async (c) => {
++  const kv = c.env.WATCH_KV;
++  if (!kv) return c.json({ error: 'WATCH_STORE_NOT_CONFIGURED' }, 503);
++  const token = (c.req.query('token') ?? '').trim();
++  if (!isValidExpoToken(token)) {
++    return c.json({ error: 'INVALID_PUSH_TOKEN' }, 400);
++  }
++  await deleteRegistration(kv, token);
++  return c.json({ registered: false });
++});
++
++app.post('/api/watch/scan', async (c) => {
++  const secret = c.env.CRON_SECRET;
++  if (!secret) {
++    return c.json({ error: 'SCAN_NOT_CONFIGURED', message: 'CRON_SECRET is not set.' }, 503);
++  }
++  if (c.req.header('x-cron-secret') !== secret) {
++    return c.json({ error: 'UNAUTHORIZED' }, 401);
++  }
++  const kv = c.env.WATCH_KV;
++  if (!kv) {
++    return c.json({ error: 'WATCH_STORE_NOT_CONFIGURED' }, 503);
++  }
++  const cg = getCoinGeckoClient(c.env);
++  if (!cg.isConfigured()) {
++    return c.json({ error: 'COINGECKO_API_KEY_NOT_CONFIGURED' }, 503);
++  }
++
++  const registrations = await listRegistrations(kv);
++  if (registrations.length === 0) {
++    return c.json({ users: 0, rules: 0, pushed: 0, checkedAt: new Date().toISOString() });
++  }
++
++  // One pool read per token, shared by every user watching it.
++  const addresses = [...new Set(registrations.flatMap((reg) => reg.rules.map((r) => r.tokenAddress)))];
++  const needsSpread = registrations.some((reg) => reg.rules.some((r) => r.type === 'RWA_SPREAD_BELOW'));
++  const rwaMarketsRes = needsSpread ? await cg.getRwaMarkets() : { data: null, status: null };
++
++  const signals = new Map<string, { price: number | null; liquidityUsd: number | null }>();
++  for (const address of addresses) {
++    const poolsRes = await cg.getTokenPools(address);
++    const poolsArr = Array.isArray(poolsRes.data?.data)
++      ? (poolsRes.data.data as Array<Record<string, unknown>>)
++      : [];
++    const bestPool = selectDeepestPool(poolsArr);
++    signals.set(address, {
++      price: extractPoolPriceForToken(bestPool, address),
++      liquidityUsd: toFiniteNumber(asRecord(bestPool?.attributes)?.reserve_in_usd),
++    });
++  }
++
++  const checkedAt = new Date().toISOString();
++  let ruleCount = 0;
++  let pushed = 0;
++  for (const registration of registrations) {
++    const fired: FiredAlert[] = [];
++    for (const rule of registration.rules) {
++      ruleCount += 1;
++      const signal = signals.get(rule.tokenAddress) ?? { price: null, liquidityUsd: null };
++      let spreadPct: number | null = null;
++      if (rule.type === 'RWA_SPREAD_BELOW') {
++        const matched = (rwaMarketsRes.data ?? []).find((m) => {
++          const sym = typeof m.symbol === 'string' ? m.symbol.toLowerCase() : '';
++          const ruleSym = rule.symbol.toLowerCase();
++          const ruleStripped = ruleSym.replace(/(x|on|b)$/, '');
++          return sym.length > 0 && (sym === ruleSym || (ruleSym !== ruleStripped && sym === ruleStripped));
++        });
++        const tmd = asRecord(matched?.tokenized_market_data);
++        const refPrice = toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matched?.current_price);
++        spreadPct = computeSpread(signal.price, refPrice).spreadPct;
++      }
++      const verdict = evaluateRadarRule(rule, {
++        price: signal.price,
++        liquidityUsd: signal.liquidityUsd,
++        spreadPct,
++      });
++      if (verdict.triggered) {
++        fired.push({
++          ruleId: rule.id,
++          symbol: rule.symbol,
++          tokenAddress: rule.tokenAddress,
++          message: verdict.message,
++        });
++      }
++    }
++    if (fired.length > 0) {
++      const ok = await sendExpoPush(buildPushMessages(registration.expoPushToken, fired));
++      if (ok) pushed += fired.length;
++    }
++  }
++
++  return c.json({ users: registrations.length, rules: ruleCount, pushed, checkedAt });
++});
++
+ // Solana dApp Store required legal pages
+ app.get('/privacy', (c) => {
+   return c.html(`<!doctype html>
+diff --git a/mobile/.maestro/01-inspect.yaml b/mobile/.maestro/01-inspect.yaml
+new file mode 100644
+index 0000000..a959ca4
+--- /dev/null
++++ b/mobile/.maestro/01-inspect.yaml
+@@ -0,0 +1,19 @@
++appId: com.tapcheck.seeker
++name: Inspect a token end to end
++---
++- launchApp:
++    clearState: true
++- assertVisible: "Check before you tap"
++- tapOn:
++    id: "check-input"
++- inputText: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
++- hideKeyboard
++- tapOn:
++    id: "check-submit"
++# The backend can take a few seconds (pool + holders + Jupiter probe).
++- extendedWaitUntil:
++    visible:
++      id: "verdict-banner"
++    timeout: 90000
++- assertVisible: ".*RISK.*"
++- assertVisible: "BONK"
+diff --git a/mobile/.maestro/02-history.yaml b/mobile/.maestro/02-history.yaml
+new file mode 100644
+index 0000000..8115ada
+--- /dev/null
++++ b/mobile/.maestro/02-history.yaml
+@@ -0,0 +1,27 @@
++appId: com.tapcheck.seeker
++name: History keeps the last check and reopens it
++---
++- launchApp:
++    clearState: true
++- assertVisible: "Check before you tap"
++- tapOn:
++    id: "check-input"
++- inputText: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
++- hideKeyboard
++- tapOn:
++    id: "check-submit"
++- extendedWaitUntil:
++    visible:
++      id: "verdict-banner"
++    timeout: 90000
++- tapOn:
++    id: "open-history"
++- assertVisible: "History"
++- assertVisible: "BONK"
++- tapOn:
++    id: "history-row-BONK"
++# Re-checking from history lands back on the result card.
++- extendedWaitUntil:
++    visible:
++      id: "verdict-banner"
++    timeout: 90000
+diff --git a/mobile/.maestro/03-compare.yaml b/mobile/.maestro/03-compare.yaml
+new file mode 100644
+index 0000000..ad7a3e0
+--- /dev/null
++++ b/mobile/.maestro/03-compare.yaml
+@@ -0,0 +1,38 @@
++appId: com.tapcheck.seeker
++name: Compare two checked tokens
++---
++- launchApp:
++    clearState: true
++# Two checks so the history has something to compare.
++- tapOn:
++    id: "check-input"
++- inputText: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
++- hideKeyboard
++- tapOn:
++    id: "check-submit"
++- extendedWaitUntil:
++    visible:
++      id: "verdict-banner"
++    timeout: 90000
++
++- tapOn:
++    id: "check-input"
++- eraseText
++- inputText: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"
++- hideKeyboard
++- tapOn:
++    id: "check-submit"
++- extendedWaitUntil:
++    visible:
++      id: "verdict-banner"
++    timeout: 90000
++
++- tapOn:
++    id: "open-history"
++- assertVisible: "Compare .* vs .*"
++- tapOn: "Compare .*"
++- assertVisible: "Comparing two tokens"
++- extendedWaitUntil:
++    visible: "Safety score"
++    timeout: 90000
++- assertVisible: "Deepest pool"
+diff --git a/mobile/.maestro/README.md b/mobile/.maestro/README.md
+new file mode 100644
+index 0000000..e8b6948
+--- /dev/null
++++ b/mobile/.maestro/README.md
+@@ -0,0 +1,42 @@
++# Maestro E2E flows
++
++Flows drive the real APK on a device or emulator (LDPlayer works). They need the
++app installed — they do not build it.
++
++```bash
++# once
++npm i -g maestro        # or: brew install maestro
++
++# run all flows against the installed build
++cd mobile
++maestro test .maestro/
++
++# single flow
++maestro test .maestro/01-inspect.yaml
++```
++
++## What each flow covers
++
++| File | Checks |
++| --- | --- |
++| `01-inspect.yaml` | paste a CA → Check → result card appears with a verdict |
++| `02-history.yaml` | the check lands in History and re-opening it re-runs the inspect |
++| `03-compare.yaml` | two checks → Compare shortcut → row-by-row comparison |
++
++## Selectors
++
++Flows use `testID`s, which are stable across copy changes:
++
++- `check-input`, `check-submit`, `verdict-banner`
++- `open-history`, `history-row-<SYMBOL>`
++- `compare-chip-<SYMBOL>`
++
++Text assertions are kept loose on purpose (`.*RISK.*`) because verdict wording and
++the score move with live market data.
++
++## Notes
++
++- Flows hit the live backend, so they need network and a working API base URL.
++- `clearState: true` wipes the local history, so each flow starts clean.
++- First inspect can take up to ~10s (pool, holders, Jupiter sell probe) — the
++  waits are 90s on purpose.
+diff --git a/mobile/app.json b/mobile/app.json
+index 3acdca4..8524474 100644
+--- a/mobile/app.json
++++ b/mobile/app.json
+@@ -86,13 +86,34 @@
+         }
+       ],
+       "expo-web-browser",
+-      "expo-background-task",
+       [
+         "expo-notifications",
+         {
+           "color": "#14F195",
+           "defaultChannel": "radar-alerts"
+         }
++      ],
++      [
++        "expo-share-intent",
++        {
++          "androidIntentFilters": [
++            "text/*"
++          ],
++          "iosActivationRules": {
++            "NSExtensionActivationSupportsText": true
++          },
++          "scheme": "tapcheck"
++        }
++      ],
++      [
++        "expo-build-properties",
++        {
++          "android": {
++            "enableMinifyInReleaseBuilds": false,
++            "enableShrinkResourcesInReleaseBuilds": false,
++            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); *; }\n-keep class androidx.work.** { *; }\n-keep class expo.modules.shareintent.** { *; }\n-keep class com.solanamobile.** { *; }\n-keep class com.solana.** { *; }\n-keep class com.margelo.nitro.** { *; }\n-keep class com.quickbase64.** { *; }"
++          }
++        }
+       ]
+     ],
+     "experiments": {
+diff --git a/mobile/app/+native-intent.tsx b/mobile/app/+native-intent.tsx
+new file mode 100644
+index 0000000..4dd1926
+--- /dev/null
++++ b/mobile/app/+native-intent.tsx
+@@ -0,0 +1,14 @@
++import { rewriteIncomingSystemPath } from '@/services/native-intent'
++
++export function redirectSystemPath({
++  path,
++}: {
++  path: string
++  initial: boolean
++}): string {
++  try {
++    return rewriteIncomingSystemPath(path)
++  } catch {
++    return '/'
++  }
++}
+diff --git a/mobile/app/_layout.tsx b/mobile/app/_layout.tsx
+index bdcc0db..c77ea33 100644
+--- a/mobile/app/_layout.tsx
++++ b/mobile/app/_layout.tsx
+@@ -1,5 +1,6 @@
+ import { Stack } from 'expo-router'
+ import { StatusBar } from 'expo-status-bar'
++import { ShareIntentProvider } from 'expo-share-intent'
+ import { useEffect } from 'react'
+ import 'react-native-reanimated'
+ import { AppProviders } from '@/components/app-providers'
+@@ -30,13 +31,15 @@ export default function RootLayout() {
+ 
+   return (
+     <AppProviders>
+-      <Stack>
+-        <Stack.Screen name="index" options={{ headerShown: false }} />
+-        <Stack.Screen name="history" options={{ headerShown: false }} />
+-        <Stack.Screen name="compare" options={{ headerShown: false }} />
+-        <Stack.Screen name="about" options={{ headerShown: false }} />
+-      </Stack>
+-      <StatusBar style="light" />
++      <ShareIntentProvider>
++        <Stack>
++          <Stack.Screen name="index" options={{ headerShown: false }} />
++          <Stack.Screen name="history" options={{ headerShown: false }} />
++          <Stack.Screen name="compare" options={{ headerShown: false }} />
++          <Stack.Screen name="about" options={{ headerShown: false }} />
++        </Stack>
++        <StatusBar style="light" />
++      </ShareIntentProvider>
+     </AppProviders>
+   )
+ }
+diff --git a/mobile/app/compare.tsx b/mobile/app/compare.tsx
+index 77ac9d3..a72e8ae 100644
+--- a/mobile/app/compare.tsx
++++ b/mobile/app/compare.tsx
+@@ -27,15 +27,15 @@ function verdictTone(verdict: string): Tone {
+ export default function CompareScreen() {
+   const router = useRouter()
+   const params = useLocalSearchParams<{ a?: string; b?: string }>()
++  const initialLeft = typeof params.a === 'string' && params.a.length > 0 ? params.a : null
++  const initialRight = typeof params.b === 'string' && params.b.length > 0 ? params.b : null
++  const hasInitialPair = Boolean(initialLeft && initialRight && initialLeft !== initialRight)
++
+   const [recent, setRecent] = useState<RecentCheckedToken[]>([])
+-  const [leftAddress, setLeftAddress] = useState<string | null>(
+-    typeof params.a === 'string' ? params.a : null,
+-  )
+-  const [rightAddress, setRightAddress] = useState<string | null>(
+-    typeof params.b === 'string' ? params.b : null,
+-  )
++  const [leftAddress, setLeftAddress] = useState<string | null>(initialLeft)
++  const [rightAddress, setRightAddress] = useState<string | null>(initialRight)
+   const [result, setResult] = useState<CompareResult | null>(null)
+-  const [loading, setLoading] = useState(false)
++  const [loading, setLoading] = useState(hasInitialPair)
+   const [error, setError] = useState<string | null>(null)
+ 
+   useEffect(() => {
+@@ -57,14 +57,32 @@ export default function CompareScreen() {
+   }, [])
+ 
+   useEffect(() => {
+-    if (leftAddress && rightAddress && leftAddress !== rightAddress) {
+-      void run(leftAddress, rightAddress)
++    if (!initialLeft || !initialRight || initialLeft === initialRight) return
++    let alive = true
++    Promise.all([inspectToken(initialLeft), inspectToken(initialRight)])
++      .then(([l, r]) => {
++        if (!alive) return
++        setResult(buildComparison(l as InspectResponse, r as InspectResponse))
++      })
++      .catch((err) => {
++        if (!alive) return
++        setError(err instanceof Error ? err.message : 'Could not compare these tokens')
++        reportError('compare_failed', err)
++      })
++      .finally(() => {
++        if (alive) setLoading(false)
++      })
++    return () => {
++      alive = false
+     }
+-  }, [leftAddress, rightAddress, run])
++  }, [initialLeft, initialRight])
+ 
+   const pick = (address: string) => {
+     if (!leftAddress) {
+       setLeftAddress(address)
++      if (rightAddress && rightAddress !== address) {
++        void run(address, rightAddress)
++      }
+       return
+     }
+     if (address === leftAddress) {
+@@ -74,6 +92,7 @@ export default function CompareScreen() {
+       return
+     }
+     setRightAddress(address)
++    void run(leftAddress, address)
+   }
+ 
+   return (
+@@ -105,6 +124,7 @@ export default function CompareScreen() {
+               return (
+                 <Pressable
+                   key={entry.address}
++                  testID={`compare-chip-${entry.symbol}`}
+                   style={[styles.chip, selected && styles.chipActive]}
+                   onPress={() => pick(entry.address)}
+                   accessibilityRole="button"
+diff --git a/mobile/app/history.tsx b/mobile/app/history.tsx
+index 478d713..93b72e7 100644
+--- a/mobile/app/history.tsx
++++ b/mobile/app/history.tsx
+@@ -1,8 +1,7 @@
+-import { useRouter } from 'expo-router'
++import { useFocusEffect, useRouter } from 'expo-router'
+ import { ChevronLeft, GitCompare, History, Trash2 } from 'lucide-react-native'
+ import React, { useCallback, useState } from 'react'
+ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+-import { useFocusEffect } from 'expo-router'
+ import { SafeAreaView } from 'react-native-safe-area-context'
+ import { Pill } from '@/components/ui/pill'
+ import { radius, space, theme, type as typeScale, type Tone } from '@/constants/theme'
+@@ -123,6 +122,7 @@ export default function HistoryScreen() {
+           entries.map((entry) => (
+             <Pressable
+               key={entry.address}
++              testID={`history-row-${entry.symbol}`}
+               style={styles.row}
+               accessibilityRole="button"
+               accessibilityLabel={`Re-check ${entry.symbol}`}
+diff --git a/mobile/app/index.tsx b/mobile/app/index.tsx
+index 4efe00e..b094725 100644
+--- a/mobile/app/index.tsx
++++ b/mobile/app/index.tsx
+@@ -1,5 +1,6 @@
+ import * as Linking from 'expo-linking'
+ import { useLocalSearchParams, useRouter } from 'expo-router'
++import { useShareIntentContext } from 'expo-share-intent'
+ import { History as HistoryIcon, Info, RefreshCw, ShieldCheck, Wallet as WalletIcon, Radar as RadarIcon } from 'lucide-react-native'
+ import React, { useCallback, useEffect, useState } from 'react'
+ import { Pressable, StyleSheet, Text, View } from 'react-native'
+@@ -17,6 +18,7 @@ import {
+ import { loadRadarRules, saveRadarRules } from '@/services/watchlist-store'
+ import { t, useLang } from '@/services/i18n'
+ import { ensureRadarNotificationPermission } from '@/services/radar-notifications'
++import { syncRadarPush } from '@/services/push-register'
+ import { registerRadarBackgroundTask } from '@/services/radar-task'
+ 
+ type TabKey = 'check' | 'wallet' | 'radar'
+@@ -44,12 +46,34 @@ export default function HomeScreen() {
+     if (next) setSelectedNetwork(next)
+   }, [networks, selectedNetwork.id, setSelectedNetwork])
+ 
++  // Content shared from another app (Telegram "Share" -> TapCheck).
++  // Reads from the root ShareIntentProvider in app/_layout.tsx so we don't mount
++  // a second hook instance that races on ExpoShareIntentSingleton.intent.
++  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext()
++  useEffect(() => {
++    if (!hasShareIntent) return
++    const shared = [shareIntent?.text, shareIntent?.webUrl]
++      .filter((value): value is string => typeof value === 'string')
++      .join(' ')
++    const candidate = extractClipboardSolanaCandidate(shared)
++    resetShareIntent()
++    if (candidate) {
++      queueMicrotask(() => {
++        setExternalQuery(candidate)
++        setInspectedWallet(null)
++        setTab('check')
++      })
++    }
++  }, [hasShareIntent, shareIntent, resetShareIntent])
++
+   useEffect(() => {
+     const q = typeof routeParams.q === 'string' ? routeParams.q : null
+     if (!q || q.length === 0) return
+-    setExternalQuery(q)
+-    setInspectedWallet(null)
+-    setTab('check')
++    queueMicrotask(() => {
++      setExternalQuery(q)
++      setInspectedWallet(null)
++      setTab('check')
++    })
+   }, [routeParams.q, routeParams.t])
+ 
+   useEffect(() => {
+@@ -92,7 +116,7 @@ export default function HomeScreen() {
+       await saveRadarRules(next)
+       // Ask for notification permission the first time a rule is armed, so the
+       // background check can actually reach the user.
+-      void ensureRadarNotificationPermission()
++      void ensureRadarNotificationPermission().then(() => syncRadarPush(next))
+     },
+     [hasSgt, rules],
+   )
+@@ -102,6 +126,7 @@ export default function HomeScreen() {
+       const next = rules.filter((r) => r.id !== ruleId)
+       setRules(next)
+       await saveRadarRules(next)
++      void syncRadarPush(next)
+     },
+     [rules],
+   )
+@@ -128,6 +153,7 @@ export default function HomeScreen() {
+             </Text>
+           </Pressable>
+           <Pressable
++            testID="open-history"
+             style={styles.headerBtn}
+             onPress={() => router.push('/history')}
+             accessibilityRole="button"
+diff --git a/mobile/components/sparkline-chart.tsx b/mobile/components/sparkline-chart.tsx
+index 178f5b8..5961558 100644
+--- a/mobile/components/sparkline-chart.tsx
++++ b/mobile/components/sparkline-chart.tsx
+@@ -2,13 +2,31 @@ import React from 'react'
+ import { StyleSheet, Text, View } from 'react-native'
+ import { theme } from '@/constants/theme'
+ 
++interface SparklinePoint {
++  timestamp: number
++  price: number
++}
++
+ interface SparklineChartProps {
+-  points: Array<{ timestamp: number; price: number }>
++  points: SparklinePoint[]
+   positive?: boolean
+   /** Header label, e.g. "24H Price Trend" or "7D Price Trend". */
+   label?: string
+ }
+ 
++const MAX_BARS = 24
++
++function sampleBars(points: SparklinePoint[], maxBars: number): SparklinePoint[] {
++  if (points.length <= maxBars) return points
++  const out: SparklinePoint[] = []
++  const lastIdx = points.length - 1
++  for (let i = 0; i < maxBars; i++) {
++    const idx = Math.round((i / (maxBars - 1)) * lastIdx)
++    out.push(points[idx])
++  }
++  return out
++}
++
+ export function SparklineChart({ points, positive = true, label = '24H Price Trend' }: SparklineChartProps) {
+   if (points.length < 2) {
+     return (
+@@ -23,6 +41,7 @@ export function SparklineChart({ points, positive = true, label = '24H Price Tre
+   const max = Math.max(...prices)
+   const span = max - min || 1
+   const barColor = positive ? theme.emerald : theme.red
++  const bars = sampleBars(points, MAX_BARS)
+ 
+   return (
+     <View style={styles.container}>
+@@ -33,7 +52,7 @@ export function SparklineChart({ points, positive = true, label = '24H Price Tre
+         </Text>
+       </View>
+       <View style={styles.barsRow}>
+-        {points.slice(-24).map((pt, idx) => {
++        {bars.map((pt, idx) => {
+           const ratio = (pt.price - min) / span
+           const heightPct = Math.max(12, Math.round(ratio * 100))
+           return (
+@@ -44,7 +63,7 @@ export function SparklineChart({ points, positive = true, label = '24H Price Tre
+                   {
+                     height: `${heightPct}%`,
+                     backgroundColor: barColor,
+-                    opacity: 0.35 + (idx / Math.max(1, points.length)) * 0.65,
++                    opacity: 0.35 + (idx / Math.max(1, bars.length - 1)) * 0.65,
+                   },
+                 ]}
+               />
+diff --git a/mobile/components/ui/skeleton.tsx b/mobile/components/ui/skeleton.tsx
+index 8447b4a..263ea7c 100644
+--- a/mobile/components/ui/skeleton.tsx
++++ b/mobile/components/ui/skeleton.tsx
+@@ -1,4 +1,4 @@
+-import React, { useEffect, useRef } from 'react'
++import React, { useEffect, useState } from 'react'
+ import { Animated, Easing, StyleSheet, View, type DimensionValue } from 'react-native'
+ import { radius, space, theme } from '@/constants/theme'
+ 
+@@ -11,7 +11,7 @@ interface SkeletonProps {
+ 
+ /** Shimmering placeholder block — replaces the bare spinner on first load. */
+ export function Skeleton({ width = '100%', height = 12, radiusSize = 8, style }: SkeletonProps) {
+-  const pulse = useRef(new Animated.Value(0.35)).current
++  const [pulse] = useState(() => new Animated.Value(0.35))
+ 
+   useEffect(() => {
+     const loop = Animated.loop(
+diff --git a/mobile/features/tapcheck/check-tab.tsx b/mobile/features/tapcheck/check-tab.tsx
+index 7b8f263..a2ad938 100644
+--- a/mobile/features/tapcheck/check-tab.tsx
++++ b/mobile/features/tapcheck/check-tab.tsx
+@@ -2,7 +2,7 @@ import Clipboard from '@react-native-clipboard/clipboard'
+ import { getAddMemoInstruction } from '@solana-program/memo'
+ import * as Haptics from 'expo-haptics'
+ import * as WebBrowser from 'expo-web-browser'
+-import React, { useCallback, useEffect, useState } from 'react'
++import React, { useCallback, useEffect, useRef, useState } from 'react'
+ import {
+   ActivityIndicator,
+   AppState,
+@@ -396,11 +396,14 @@ export function CheckTab({
+     }
+   }, [checkClipboard, loadFeatured, result?.token.address, runInspect])
+ 
++  const lastRefreshNonceRef = useRef(0)
++
+   useEffect(() => {
+-    if (refreshNonce > 0) {
++    if (refreshNonce > 0 && refreshNonce !== lastRefreshNonceRef.current) {
++      lastRefreshNonceRef.current = refreshNonce
+       void handleManualRefresh()
+     }
+-  }, [refreshNonce])
++  }, [handleManualRefresh, refreshNonce])
+ 
+   useEffect(() => {
+     if (externalQuery) {
+@@ -573,6 +576,7 @@ export function CheckTab({
+           <View style={styles.searchBox}>
+             <Search size={16} color={theme.textDisabled} strokeWidth={2.4} />
+             <TextInput
++              testID="check-input"
+               placeholder={t('check.placeholder')}
+               placeholderTextColor={theme.textMuted}
+               value={input}
+@@ -583,6 +587,7 @@ export function CheckTab({
+               style={styles.searchInput}
+             />
+             <Pressable
++              testID="check-submit"
+               style={({ pressed }) => [styles.checkBtn, pressed && { opacity: 0.85 }]}
+               onPress={() => void runInspect(input)}
+               accessibilityRole="button"
+@@ -857,7 +862,7 @@ export function CheckTab({
+             </Pressable>
+           </View>
+ 
+-          <View style={[styles.verdictBanner, { backgroundColor: verdictBg, borderColor: verdictColor }]}>
++          <View testID="verdict-banner" style={[styles.verdictBanner, { backgroundColor: verdictBg, borderColor: verdictColor }]}>
+             <ScoreRing value={result.assessment.score} tone={verdictTone} size={44} thickness={3.5} />
+             <View style={{ flex: 1 }}>
+               <Text style={[styles.verdictLabel, { color: verdictColor }]}>
+diff --git a/mobile/features/tapcheck/radar-tab.tsx b/mobile/features/tapcheck/radar-tab.tsx
+index ec6ebd9..39d494e 100644
+--- a/mobile/features/tapcheck/radar-tab.tsx
++++ b/mobile/features/tapcheck/radar-tab.tsx
+@@ -113,15 +113,15 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
+             <Text style={styles.heroKicker}>LIVE WATCHERS</Text>
+             <Text style={styles.heroTitle}>
+               {rules.length}
+-              <Text style={styles.heroTitleMuted}> / {hasSgt ? '∞' : '5'}</Text>
++              <Text style={styles.heroTitleMuted}> / {hasSgt ? '25' : '5'}</Text>
+             </Text>
+           </View>
+           <Pill label={hasSgt ? 'SGT VERIFIED' : 'STANDARD'} tone={hasSgt ? 'emerald' : 'neutral'} />
+         </View>
+         <Text style={styles.heroSub}>
+           {hasSgt
+-            ? 'Seeker Genesis Token verified — unlimited watchers'
+-            : 'Standard tier · up to 5 watchers, SGT unlocks unlimited'}
++            ? 'Seeker Genesis Token verified — up to 25 watchers'
++            : 'Standard tier · up to 5 watchers, SGT unlocks 25'}
+         </Text>
+ 
+         <View style={styles.statusRow}>
+diff --git a/mobile/index.js b/mobile/index.js
+index d743df0..5ebffd2 100644
+--- a/mobile/index.js
++++ b/mobile/index.js
+@@ -1,5 +1,5 @@
+ import './polyfill'
+-// Register the radar background task before the router boots so the headless
+-// context can find the task definition (see services/radar-task.ts).
++// Load the radar scheduler (in-app sweep + AppState listener) before the router
++// boots, so arming a rule never races the navigator (see services/radar-task.ts).
+ import './services/radar-task'
+ import 'expo-router/entry'
+diff --git a/mobile/package-lock.json b/mobile/package-lock.json
+index 68a60cf..7b3db35 100644
+--- a/mobile/package-lock.json
++++ b/mobile/package-lock.json
+@@ -18,7 +18,7 @@
+         "@tanstack/react-query": "^5.90.7",
+         "@wallet-ui/react-native-kit": "^4.4.1",
+         "expo": "~58.0.20",
+-        "expo-background-task": "~58.0.14",
++        "expo-build-properties": "~58.0.12",
+         "expo-constants": "~58.0.13",
+         "expo-dev-client": "~58.0.16",
+         "expo-font": "~58.0.10",
+@@ -27,11 +27,11 @@
+         "expo-linking": "~58.0.14",
+         "expo-notifications": "~58.1.11",
+         "expo-router": "~58.0.27",
++        "expo-share-intent": "^9.0.0",
+         "expo-splash-screen": "~58.0.11",
+         "expo-status-bar": "~58.0.4",
+         "expo-symbols": "~58.0.4",
+         "expo-system-ui": "~58.0.6",
+-        "expo-task-manager": "~58.0.15",
+         "expo-web-browser": "~58.0.7",
+         "js-base64": "^3.7.8",
+         "lucide-react-native": "^1.88.0",
+@@ -9405,18 +9405,32 @@
+         "react-native": "*"
+       }
+     },
+-    "node_modules/expo-background-task": {
+-      "version": "58.0.14",
+-      "resolved": "https://registry.npmjs.org/expo-background-task/-/expo-background-task-58.0.14.tgz",
+-      "integrity": "sha512-zTfpL5L20sNLSAF48VYeuD7KQDxR5TdNWEZo37ntLPgmxSsM9sKuNLJ7dk4S7/VVL1KCj9LboRWLgh7xCdBw8A==",
++    "node_modules/expo-build-properties": {
++      "version": "58.0.12",
++      "resolved": "https://registry.npmjs.org/expo-build-properties/-/expo-build-properties-58.0.12.tgz",
++      "integrity": "sha512-Wrs1X1iz0kigrBBDs3qILxvXmANccvbsjpR937KqX0Qq7ON6ISk2uJyfz7Tb7/GFhDuJ6MAfW0jR+oryYdOhcg==",
+       "license": "MIT",
+       "dependencies": {
+-        "expo-task-manager": "~58.0.15"
++        "@expo/schema-utils": "^58.0.3",
++        "resolve-from": "^5.0.0",
++        "semver": "^7.7.4"
+       },
+       "peerDependencies": {
+         "expo": "*"
+       }
+     },
++    "node_modules/expo-build-properties/node_modules/semver": {
++      "version": "7.8.6",
++      "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz",
++      "integrity": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
++      "license": "ISC",
++      "bin": {
++        "semver": "bin/semver.js"
++      },
++      "engines": {
++        "node": ">=10"
++      }
++    },
+     "node_modules/expo-constants": {
+       "version": "58.0.16",
+       "resolved": "https://registry.npmjs.org/expo-constants/-/expo-constants-58.0.16.tgz",
+@@ -9820,6 +9834,31 @@
+         "node": "^22.13.0 || ^24.3.0 || ^26.0.0 || >=27.0.0"
+       }
+     },
++    "node_modules/expo-share-intent": {
++      "version": "9.0.0",
++      "resolved": "https://registry.npmjs.org/expo-share-intent/-/expo-share-intent-9.0.0.tgz",
++      "integrity": "sha512-yMU3g1qYJs2ItwmqqMIJcIejZ1UI1OgbX5Bh4PNnAuiIZ0U4ZJQkbqkNYk+q2q8Kl/patjTijmUFFAwZqm31lg==",
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/achorein"
++        },
++        "https://www.buymeacoffee.com/achorein"
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "@expo/config-plugins": "~58.0.9",
++        "expo-constants": "~58.0.12",
++        "expo-linking": "~58.0.13"
++      },
++      "peerDependencies": {
++        "expo": "^58",
++        "expo-constants": ">=58.0.12",
++        "expo-linking": ">=58.0.13",
++        "react": "*",
++        "react-native": "*"
++      }
++    },
+     "node_modules/expo-splash-screen": {
+       "version": "58.0.15",
+       "resolved": "https://registry.npmjs.org/expo-splash-screen/-/expo-splash-screen-58.0.15.tgz",
+@@ -9881,19 +9920,6 @@
+         }
+       }
+     },
+-    "node_modules/expo-task-manager": {
+-      "version": "58.0.15",
+-      "resolved": "https://registry.npmjs.org/expo-task-manager/-/expo-task-manager-58.0.15.tgz",
+-      "integrity": "sha512-8kJ9RID0iY9sR+DHGKxW2LbjxNOTgUWW6gKqBOVS6l5AzhUcqMDQYMNgyJksL3FiVpoPO3R+Y5NWOSd+f/PDGQ==",
+-      "license": "MIT",
+-      "dependencies": {
+-        "unimodules-app-loader": "~58.0.2"
+-      },
+-      "peerDependencies": {
+-        "expo": "*",
+-        "react-native": "*"
+-      }
+-    },
+     "node_modules/expo-updates-interface": {
+       "version": "58.0.1",
+       "resolved": "https://registry.npmjs.org/expo-updates-interface/-/expo-updates-interface-58.0.1.tgz",
+@@ -16561,12 +16587,6 @@
+         "node": ">=4"
+       }
+     },
+-    "node_modules/unimodules-app-loader": {
+-      "version": "58.0.2",
+-      "resolved": "https://registry.npmjs.org/unimodules-app-loader/-/unimodules-app-loader-58.0.2.tgz",
+-      "integrity": "sha512-d7vZN9/awIwPCqzfw1qR/geJEzv3ElW0VdwXFnPw29QZYoAZI0jqXGKPZVG1vQCfhEiWJtBX/nVm1XI8wshrDg==",
+-      "license": "MIT"
+-    },
+     "node_modules/unpipe": {
+       "version": "1.0.0",
+       "resolved": "https://registry.npmjs.org/unpipe/-/unpipe-1.0.0.tgz",
+diff --git a/mobile/package.json b/mobile/package.json
+index 6dd6fa4..6c2c1c6 100644
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -42,7 +42,7 @@
+     "@tanstack/react-query": "^5.90.7",
+     "@wallet-ui/react-native-kit": "^4.4.1",
+     "expo": "~58.0.20",
+-    "expo-background-task": "~58.0.14",
++    "expo-build-properties": "~58.0.12",
+     "expo-constants": "~58.0.13",
+     "expo-dev-client": "~58.0.16",
+     "expo-font": "~58.0.10",
+@@ -51,11 +51,11 @@
+     "expo-linking": "~58.0.14",
+     "expo-notifications": "~58.1.11",
+     "expo-router": "~58.0.27",
++    "expo-share-intent": "^9.0.0",
+     "expo-splash-screen": "~58.0.11",
+     "expo-status-bar": "~58.0.4",
+     "expo-symbols": "~58.0.4",
+     "expo-system-ui": "~58.0.6",
+-    "expo-task-manager": "~58.0.15",
+     "expo-web-browser": "~58.0.7",
+     "js-base64": "^3.7.8",
+     "lucide-react-native": "^1.88.0",
+diff --git a/mobile/services/native-intent.test.ts b/mobile/services/native-intent.test.ts
+new file mode 100644
+index 0000000..b121729
+--- /dev/null
++++ b/mobile/services/native-intent.test.ts
+@@ -0,0 +1,41 @@
++import { describe, expect, it } from 'vitest'
++import { rewriteIncomingSystemPath } from './native-intent'
++
++const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
++const NVDAX = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh'
++
++describe('rewriteIncomingSystemPath', () => {
++  it('rewrites tapcheck://t/<mint> share links to root inspector query', () => {
++    expect(rewriteIncomingSystemPath(`tapcheck://t/${BONK}`, 1700000000000)).toBe(
++      `/?q=${BONK}&t=1700000000000`,
++    )
++  })
++
++  it('rewrites Android intentFilter URLs from GMGN, Pump.fun, DexScreener, Photon, and Solscan', () => {
++    const urls = [
++      `https://gmgn.ai/sol/token/${BONK}`,
++      `https://pump.fun/coin/${BONK}`,
++      `https://dexscreener.com/solana/${BONK}`,
++      `https://photon-sol.tinyastro.io/en/lp/${BONK}`,
++      `https://solscan.io/token/${BONK}`,
++    ]
++    for (const url of urls) {
++      expect(rewriteIncomingSystemPath(url, 42)).toBe(`/?q=${BONK}&t=42`)
++    }
++  })
++
++  it('preserves valid internal routes including /compare with mint params', () => {
++    const comparePath = `/compare?a=${BONK}&b=${NVDAX}`
++    expect(rewriteIncomingSystemPath(comparePath, 42)).toBe(comparePath)
++    expect(rewriteIncomingSystemPath('/history', 42)).toBe('/history')
++    expect(rewriteIncomingSystemPath('/about', 42)).toBe('/about')
++    expect(rewriteIncomingSystemPath(`/?q=${BONK}&t=1`, 42)).toBe(`/?q=${BONK}&t=1`)
++    expect(rewriteIncomingSystemPath('tapcheck://history', 42)).toBe('tapcheck://history')
++  })
++
++  it('routes share-intent dataUrl callbacks and unknown paths safely to root', () => {
++    expect(rewriteIncomingSystemPath('tapcheck://dataUrl=tapcheckShareKey', 42)).toBe('/')
++    expect(rewriteIncomingSystemPath('https://gmgn.ai/sol/token/', 42)).toBe('/')
++    expect(rewriteIncomingSystemPath('', 42)).toBe('/')
++  })
++})
+diff --git a/mobile/services/native-intent.ts b/mobile/services/native-intent.ts
+new file mode 100644
+index 0000000..39d0483
+--- /dev/null
++++ b/mobile/services/native-intent.ts
+@@ -0,0 +1,55 @@
++import { extractClipboardSolanaCandidate } from './tapcheck-api'
++
++const KNOWN_IN_APP_ROUTES = new Set(['', '/', '/index', '/history', '/compare', '/about', '/_sitemap'])
++
++function decodeSafe(raw: string): string {
++  try {
++    return decodeURIComponent(raw)
++  } catch {
++    return raw
++  }
++}
++
++/**
++ * Normalizes incoming Android intent-filter URLs (`https://gmgn.ai/sol/token/<CA>`,
++ * `https://pump.fun/coin/<CA>`, `https://dexscreener.com/solana/<CA>`, etc.) and
++ * shared deep links (`tapcheck://t/<CA>`) into Expo Router's root inspector route
++ * (`/?q=<CA>&t=<nonce>`) while preserving valid internal routes (`/compare?a=...`).
++ */
++export function rewriteIncomingSystemPath(path: string, nowMs: number = Date.now()): string {
++  const trimmed = path.trim()
++  if (!trimmed) return '/'
++
++  // iOS/Android share-intent callback URI: land on HomeScreen while ShareIntentProvider reads payload
++  if (trimmed.includes('dataUrl=')) return '/'
++
++  // Strip custom app scheme (`tapcheck://...` or `exp+tapcheck://...`) to inspect the route path.
++  // Note: for `tapcheck://history` or `tapcheck://t/<CA>`, the first segment sits right after `://`.
++  const schemeMatch = trimmed.match(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(.*)$/)
++  let routeTarget = trimmed
++
++  if (schemeMatch) {
++    const scheme = trimmed.slice(0, trimmed.indexOf('://')).toLowerCase()
++    const rest = schemeMatch[1] ?? ''
++    if (scheme === 'http' || scheme === 'https') {
++      // External web URL from Android intentFilters (pump.fun, gmgn.ai, dexscreener, photon, solscan)
++      const candidate = extractClipboardSolanaCandidate(decodeSafe(trimmed))
++      return candidate ? `/?q=${encodeURIComponent(candidate)}&t=${nowMs}` : '/'
++    }
++    routeTarget = rest.startsWith('/') ? rest : `/${rest}`
++  }
++
++  const qIndex = routeTarget.search(/[?#]/)
++  const pathname = (qIndex === -1 ? routeTarget : routeTarget.slice(0, qIndex)).replace(/\/+$/, '') || '/'
++
++  if (KNOWN_IN_APP_ROUTES.has(pathname)) {
++    return trimmed
++  }
++
++  const candidate = extractClipboardSolanaCandidate(decodeSafe(trimmed))
++  if (candidate) {
++    return `/?q=${encodeURIComponent(candidate)}&t=${nowMs}`
++  }
++
++  return '/'
++}
+diff --git a/mobile/services/push-register.ts b/mobile/services/push-register.ts
+new file mode 100644
+index 0000000..7a5a211
+--- /dev/null
++++ b/mobile/services/push-register.ts
+@@ -0,0 +1,70 @@
++import Constants from 'expo-constants'
++import * as Notifications from 'expo-notifications'
++import { Platform } from 'react-native'
++import { AppConfig } from '@/constants/app-config'
++import type { RadarRule } from './tapcheck-api'
++
++/**
++ * Server-side radar delivery.
++ *
++ * The local background task is throttled by Android (~15 min, killable). When a
++ * rule is armed we also hand the Expo push token and the rules to the backend,
++ * which a scheduled job scans and pushes from. Every step degrades quietly: no
++ * project id, no permission or an offline device just means local-only alerts.
++ */
++
++function projectId(): string | null {
++  const extra = Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined
++  return extra?.eas?.projectId ?? null
++}
++
++function hasAndroidFcmConfig(): boolean {
++  if (Platform.OS !== 'android') return true
++  return Boolean(Constants.expoConfig?.android?.googleServicesFile)
++}
++
++export interface PushSyncResult {
++  ok: boolean
++  reason?: 'no_project_id' | 'no_fcm_config' | 'no_permission' | 'request_failed'
++  token?: string
++}
++
++export async function syncRadarPush(rules: RadarRule[]): Promise<PushSyncResult> {
++  if (Platform.OS === 'web') return { ok: false, reason: 'no_permission' }
++  if (!hasAndroidFcmConfig()) return { ok: false, reason: 'no_fcm_config' }
++  const id = projectId()
++  if (!id) return { ok: false, reason: 'no_project_id' }
++
++  try {
++    const permissions = await Notifications.getPermissionsAsync()
++    if (!permissions.granted) return { ok: false, reason: 'no_permission' }
++
++    const token = (await Notifications.getExpoPushTokenAsync({ projectId: id })).data
++    const url = `${AppConfig.apiBaseUrl}/api/watch/register`
++
++    if (rules.length === 0) {
++      await fetch(`${url}?token=${encodeURIComponent(token)}`, { method: 'DELETE' })
++      return { ok: true, token }
++    }
++
++    const res = await fetch(url, {
++      method: 'POST',
++      headers: { 'content-type': 'application/json', accept: 'application/json' },
++      body: JSON.stringify({
++        token,
++        rules: rules.map((rule) => ({
++          id: rule.id,
++          tokenAddress: rule.tokenAddress,
++          symbol: rule.symbol,
++          type: rule.type,
++          threshold: rule.threshold,
++          baselineLiquidityUsd: rule.baselineLiquidityUsd,
++        })),
++      }),
++    })
++    if (!res.ok) return { ok: false, reason: 'request_failed', token }
++    return { ok: true, token }
++  } catch {
++    return { ok: false, reason: 'request_failed' }
++  }
++}
+diff --git a/mobile/services/radar-task.test.ts b/mobile/services/radar-task.test.ts
+new file mode 100644
+index 0000000..5dc41bf
+--- /dev/null
++++ b/mobile/services/radar-task.test.ts
+@@ -0,0 +1,31 @@
++import { readFileSync } from 'node:fs'
++import { describe, expect, it } from 'vitest'
++
++/**
++ * Regression guard: WorkManager (expo-background-task / expo-task-manager) must
++ * never come back into this module. Its androidx.startup initialiser crashed the
++ * release build on launch:
++ *   java.lang.NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init>
++ * and the process died before the JS bundle loaded.
++ */
++const source = readFileSync(new URL('./radar-task.ts', import.meta.url), 'utf8')
++
++describe('radar task', () => {
++  it('does not depend on native background execution', () => {
++    // Match imports only: the doc comment above still explains the crash.
++    expect(source).not.toMatch(/from 'expo-background-task'/)
++    expect(source).not.toMatch(/from 'expo-task-manager'/)
++    expect(source).not.toMatch(/require\(['"]expo-(background-task|task-manager)['"]\)/)
++  })
++
++  it('sweeps in-app on an interval and on foreground', () => {
++    expect(source).toMatch(/export const RADAR_CHECK_INTERVAL_MS = \d+ \* 60 \* 1000/)
++    expect(source).toMatch(/AppState\.addEventListener\('change'/)
++    expect(source).toMatch(/setInterval/)
++  })
++
++  it('keeps the API the app and radar tab already call', () => {
++    expect(source).toMatch(/export async function registerRadarBackgroundTask\(\): Promise<boolean>/)
++    expect(source).toMatch(/export async function unregisterRadarBackgroundTask\(\): Promise<void>/)
++  })
++})
+diff --git a/mobile/services/radar-task.ts b/mobile/services/radar-task.ts
+index 966e8cf..3948bcf 100644
+--- a/mobile/services/radar-task.ts
++++ b/mobile/services/radar-task.ts
+@@ -1,55 +1,63 @@
+-import * as BackgroundTask from 'expo-background-task'
+-import * as TaskManager from 'expo-task-manager'
+-import { Platform } from 'react-native'
++import { AppState, Platform } from 'react-native'
+ import { runRadarCheck } from '@/services/tapcheck-api'
+ import { notifyRadarTriggers } from '@/services/radar-notifications'
+ import { loadRadarRules } from '@/services/watchlist-store'
+ 
+-export const RADAR_BACKGROUND_TASK = 'tapcheck-radar-check'
+-/** Android WorkManager minimum is 15 minutes. */
+-const MIN_INTERVAL_MINUTES = 15
++/**
++ * Radar scheduling.
++ *
++ * This used to be an Android background task (expo-background-task/WorkManager).
++ * That pulled androidx.work into the release build, whose startup initialiser
++ * killed the process before the JS bundle loaded
++ * (`NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init>`), so the
++ * sweep now runs while the app is alive: every few minutes, and immediately when
++ * the app comes back to the foreground.
++ *
++ * Out-of-app delivery is the backend's job: rules are mirrored with
++ * syncRadarPush() and a scheduled job POSTs /api/watch/scan, which pushes via
++ * Expo. See services/push-register.ts.
++ */
+ 
+-// Task definition must exist at module scope so the OS can boot the headless
+-// JS context and find it. index.js imports this file before expo-router/entry.
+-if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(RADAR_BACKGROUND_TASK)) {
+-  TaskManager.defineTask(RADAR_BACKGROUND_TASK, async () => {
+-    try {
+-      const rules = await loadRadarRules()
+-      if (rules.length === 0) return BackgroundTask.BackgroundTaskResult.Success
+-      const res = await runRadarCheck(rules)
+-      await notifyRadarTriggers(res.results)
+-      return BackgroundTask.BackgroundTaskResult.Success
+-    } catch {
+-      return BackgroundTask.BackgroundTaskResult.Failed
+-    }
+-  })
+-}
++export const RADAR_CHECK_INTERVAL_MS = 5 * 60 * 1000
+ 
+-export async function registerRadarBackgroundTask(): Promise<boolean> {
+-  if (Platform.OS === 'web') return false
++let interval: ReturnType<typeof setInterval> | null = null
++let subscription: { remove: () => void } | null = null
++let running = false
++
++async function tick(): Promise<void> {
++  if (running) return
++  if (Platform.OS !== 'web' && AppState.currentState !== 'active') return
++  running = true
+   try {
+-    const status = await BackgroundTask.getStatusAsync()
+-    if (status === BackgroundTask.BackgroundTaskStatus.Restricted) return false
+-    const already = await TaskManager.isTaskRegisteredAsync(RADAR_BACKGROUND_TASK)
+-    if (already) return true
+-    await BackgroundTask.registerTaskAsync(RADAR_BACKGROUND_TASK, {
+-      minimumInterval: MIN_INTERVAL_MINUTES,
+-    })
+-    return true
++    const rules = await loadRadarRules()
++    if (rules.length === 0) return
++    const res = await runRadarCheck(rules)
++    await notifyRadarTriggers(res.results)
+   } catch {
+-    // Background execution is a bonus: on devices where it is blocked the
+-    // foreground check still runs whenever the user opens Radar.
+-    return false
++    // A failed sweep is not worth surfacing: the next tick retries.
++  } finally {
++    running = false
+   }
+ }
+ 
++/** Starts the in-app sweep. Returns false where it cannot run (web). */
++export async function registerRadarBackgroundTask(): Promise<boolean> {
++  if (Platform.OS === 'web') return false
++  if (interval) return true
++  interval = setInterval(() => {
++    void tick()
++  }, RADAR_CHECK_INTERVAL_MS)
++  subscription = AppState.addEventListener('change', (state) => {
++    if (state === 'active') void tick()
++  })
++  return true
++}
++
+ export async function unregisterRadarBackgroundTask(): Promise<void> {
+-  if (Platform.OS === 'web') return
+-  try {
+-    if (await TaskManager.isTaskRegisteredAsync(RADAR_BACKGROUND_TASK)) {
+-      await BackgroundTask.unregisterTaskAsync(RADAR_BACKGROUND_TASK)
+-    }
+-  } catch {
+-    // ignore
++  if (interval) {
++    clearInterval(interval)
++    interval = null
+   }
++  subscription?.remove()
++  subscription = null
+ }
+diff --git a/store/checklist.md b/store/checklist.md
+new file mode 100644
+index 0000000..4c5419c
+--- /dev/null
++++ b/store/checklist.md
+@@ -0,0 +1,51 @@
++# Store submission checklist
++
++Everything here needs a real build — capture it once the APK from this branch is
++installed, then drop the files into `store/assets/`.
++
++## Screenshots (phone, 1080×1920 or larger portrait)
++
++| # | Screen | What to show |
++| --- | --- | --- |
++| 1 | Check result, high risk | Red verdict banner, risk reasons, so the value is obvious |
++| 2 | Check result, clean token | Green/amber card with score ring, MC/vol/1H/ATH strip, 7D tab active |
++| 3 | Wallet | Portfolio value, realised/unrealised PnL and the portfolio trend chart |
++| 4 | Radar | Armed rules plus the alert log |
++| 5 | History / Compare | Either the history list or the compare table with green winners |
++
++Captions (English, ≤60 chars each):
++
++1. "See the bundle and the authorities before you buy"
++2. "Market cap, 1h move and distance from ATH"
++3. "Track portfolio value on your device"
++4. "Arm rules, get pushed when liquidity moves"
++5. "Compare two tokens row by row"
++
++## Icon & branding
++
++- [ ] 512×512 app icon (PNG, no alpha) — export from `mobile/assets/images/`
++- [ ] 1024×500 feature graphic for the Play Store variant
++- [ ] Splash already ships in the app config (`assets/images/splash-icon.png`)
++
++## Store metadata
++
++- [ ] Title, short and full description: `store/listing.md`
++- [ ] Category: Finance / Utilities
++- [ ] Privacy policy URL: https://tapcheck-api.pages.dev/privacy
++- [ ] Terms URL: https://tapcheck-api.pages.dev/terms
++- [ ] Contact email for review
++
++## Build & release gates (owner: user)
++
++- [ ] `npx expo prebuild` picks up the new plugins (`expo-share-intent`, notifications)
++- [ ] Release APK signed, version bumped (`app.json` → `version`, `android.versionCode`)
++- [ ] Verified on a Seeker or Android 12+ device: share target appears in Telegram
++- [ ] Radar pushes arrive with the app closed (needs WATCH_KV + CRON_SECRET + scheduler)
++- [ ] Maestro flows pass: `maestro test .maestro/`
++
++## Known review notes
++
++- The app reads the clipboard to offer a one-tap inspect. Mention it in the store
++  privacy section ("clipboard content is read only to detect a Solana address and
++  is never uploaded").
++- No account system: reviewers can paste any public CA to test.
+diff --git a/store/listing.md b/store/listing.md
+new file mode 100644
+index 0000000..ad49694
+--- /dev/null
++++ b/store/listing.md
+@@ -0,0 +1,80 @@
++# TapCheck — store listing copy
++
++English, ready to paste into the Solana dApp Store publisher portal (the same text
++works for a Play Store listing).
++
++## Title (30 chars max)
++
++```
++TapCheck — Solana token safety
++```
++
++## Short description (80 chars max)
++
++```
++Check a Solana token before you buy: bundle risk, authorities, RWA fair price.
++```
++
++## Full description
++
++```
++TapCheck answers one question before you tap buy: is this token safe?
++
++Paste a contract address, a DexScreener / GMGN / pump.fun link, a ticker or a
++.skr handle and get a 0–100 safety score in seconds.
++
++WHAT IT CHECKS
++• Bundle & sniper concentration: same-block multi-wallet buys, equal-balance
++  clusters, dev wallet share, top holders.
++• Authorities: mint and freeze keys still enabled, Token-2022 transfer fees,
++  permanent delegate, transfer hook, default-frozen state.
++• Exit reality: a live sell quote back to SOL (a token you cannot sell is not a
++  token you own) plus price impact.
++• Liquidity and pool age across every pool the token trades in.
++• RWA fair price: tokenised stocks such as NVDAx and TSLAx are compared with the
++  underlying market for a real spread, not a heuristic.
++
++EVERY CARD SHOWS
++Price, market cap, 24h volume, the 1h move, distance from the all-time high, a
++24H/7D chart, holders and the three reasons behind the score.
++
++RADAR
++Arm a rule — LP drop, price level, or RWA spread — and TapCheck keeps watching,
++on device and from our servers, with push notifications when it fires.
++
++PRIVACY
++No account, no private keys, no seed phrases. History and alerts stay on your
++device unless you arm server-side radar delivery, which only sends your Expo push
++token and the rules you created. See https://tapcheck-api.pages.dev/privacy
++
++Built for Solana Seeker. Market data by CoinGecko. TapCheck is a research tool,
++not financial advice.
++```
++
++## Keywords / tags
++
++```
++solana, token safety, rug check, memecoin, RWA, dexscreener, pump.fun, seeker, defi
++```
++
++## Category
++
++Finance / Utilities
++
++## Links
++
++- Privacy: https://tapcheck-api.pages.dev/privacy
++- Terms: https://tapcheck-api.pages.dev/terms
++- Support: https://tapcheck-api.pages.dev
++
++## What's new (v1.1)
++
++```
++• Asset class tags from CoinGecko categories (MEME, DEFI, STABLE, LST, RWA)
++• Market cap, 1h move and ATH drawdown on the result card
++• 7-day chart with a 24H/7D switch
++• History, compare two tokens, share a result
++• Radar alerts with push delivery
++```
++
++See `checklist.md` for the assets that still have to be captured from a build.
