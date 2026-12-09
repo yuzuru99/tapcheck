@@ -1,5 +1,6 @@
 import Constants from 'expo-constants'
 import * as Notifications from 'expo-notifications'
+import { Platform } from 'react-native'
 import { AppConfig } from '@/constants/app-config'
 import type { RadarRule } from './tapcheck-api'
 
@@ -17,13 +18,20 @@ function projectId(): string | null {
   return extra?.eas?.projectId ?? null
 }
 
+function hasAndroidFcmConfig(): boolean {
+  if (Platform.OS !== 'android') return true
+  return Boolean(Constants.expoConfig?.android?.googleServicesFile)
+}
+
 export interface PushSyncResult {
   ok: boolean
-  reason?: 'no_project_id' | 'no_permission' | 'request_failed'
+  reason?: 'no_project_id' | 'no_fcm_config' | 'no_permission' | 'request_failed'
   token?: string
 }
 
 export async function syncRadarPush(rules: RadarRule[]): Promise<PushSyncResult> {
+  if (Platform.OS === 'web') return { ok: false, reason: 'no_permission' }
+  if (!hasAndroidFcmConfig()) return { ok: false, reason: 'no_fcm_config' }
   const id = projectId()
   if (!id) return { ok: false, reason: 'no_project_id' }
 

@@ -1472,7 +1472,8 @@ app.post('/api/watch/scan', async (c) => {
         const matched = (rwaMarketsRes.data ?? []).find((m) => {
           const sym = typeof m.symbol === 'string' ? m.symbol.toLowerCase() : '';
           const ruleSym = rule.symbol.toLowerCase();
-          return sym.length > 0 && sym === ruleSym;
+          const ruleStripped = ruleSym.replace(/(x|on|b)$/, '');
+          return sym.length > 0 && (sym === ruleSym || (ruleSym !== ruleStripped && sym === ruleStripped));
         });
         const tmd = asRecord(matched?.tokenized_market_data);
         const refPrice = toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matched?.current_price);

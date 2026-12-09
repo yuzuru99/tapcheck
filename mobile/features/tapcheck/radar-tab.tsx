@@ -113,15 +113,15 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
             <Text style={styles.heroKicker}>LIVE WATCHERS</Text>
             <Text style={styles.heroTitle}>
               {rules.length}
-              <Text style={styles.heroTitleMuted}> / {hasSgt ? '∞' : '5'}</Text>
+              <Text style={styles.heroTitleMuted}> / {hasSgt ? '25' : '5'}</Text>
             </Text>
           </View>
           <Pill label={hasSgt ? 'SGT VERIFIED' : 'STANDARD'} tone={hasSgt ? 'emerald' : 'neutral'} />
         </View>
         <Text style={styles.heroSub}>
           {hasSgt
-            ? 'Seeker Genesis Token verified — unlimited watchers'
-            : 'Standard tier · up to 5 watchers, SGT unlocks unlimited'}
+            ? 'Seeker Genesis Token verified — up to 25 watchers'
+            : 'Standard tier · up to 5 watchers, SGT unlocks 25'}
         </Text>
 
         <View style={styles.statusRow}>

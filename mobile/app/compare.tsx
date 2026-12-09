@@ -27,15 +27,15 @@ function verdictTone(verdict: string): Tone {
 export default function CompareScreen() {
   const router = useRouter()
   const params = useLocalSearchParams<{ a?: string; b?: string }>()
+  const initialLeft = typeof params.a === 'string' && params.a.length > 0 ? params.a : null
+  const initialRight = typeof params.b === 'string' && params.b.length > 0 ? params.b : null
+  const hasInitialPair = Boolean(initialLeft && initialRight && initialLeft !== initialRight)
+
   const [recent, setRecent] = useState<RecentCheckedToken[]>([])
-  const [leftAddress, setLeftAddress] = useState<string | null>(
-    typeof params.a === 'string' ? params.a : null,
-  )
-  const [rightAddress, setRightAddress] = useState<string | null>(
-    typeof params.b === 'string' ? params.b : null,
-  )
+  const [leftAddress, setLeftAddress] = useState<string | null>(initialLeft)
+  const [rightAddress, setRightAddress] = useState<string | null>(initialRight)
   const [result, setResult] = useState<CompareResult | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(hasInitialPair)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -57,14 +57,32 @@ export default function CompareScreen() {
   }, [])
 
   useEffect(() => {
-    if (leftAddress && rightAddress && leftAddress !== rightAddress) {
-      void run(leftAddress, rightAddress)
+    if (!initialLeft || !initialRight || initialLeft === initialRight) return
+    let alive = true
+    Promise.all([inspectToken(initialLeft), inspectToken(initialRight)])
+      .then(([l, r]) => {
+        if (!alive) return
+        setResult(buildComparison(l as InspectResponse, r as InspectResponse))
+      })
+      .catch((err) => {
+        if (!alive) return
+        setError(err instanceof Error ? err.message : 'Could not compare these tokens')
+        reportError('compare_failed', err)
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    return () => {
+      alive = false
     }
-  }, [leftAddress, rightAddress, run])
+  }, [initialLeft, initialRight])
 
   const pick = (address: string) => {
     if (!leftAddress) {
       setLeftAddress(address)
+      if (rightAddress && rightAddress !== address) {
+        void run(address, rightAddress)
+      }
       return
     }
     if (address === leftAddress) {
@@ -74,6 +92,7 @@ export default function CompareScreen() {
       return
     }
     setRightAddress(address)
+    void run(leftAddress, address)
   }
 
   return (

@@ -2,11 +2,29 @@ import React from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { theme } from '@/constants/theme'
 
+interface SparklinePoint {
+  timestamp: number
+  price: number
+}
+
 interface SparklineChartProps {
-  points: Array<{ timestamp: number; price: number }>
+  points: SparklinePoint[]
   positive?: boolean
   /** Header label, e.g. "24H Price Trend" or "7D Price Trend". */
   label?: string
+}
+
+const MAX_BARS = 24
+
+function sampleBars(points: SparklinePoint[], maxBars: number): SparklinePoint[] {
+  if (points.length <= maxBars) return points
+  const out: SparklinePoint[] = []
+  const lastIdx = points.length - 1
+  for (let i = 0; i < maxBars; i++) {
+    const idx = Math.round((i / (maxBars - 1)) * lastIdx)
+    out.push(points[idx])
+  }
+  return out
 }
 
 export function SparklineChart({ points, positive = true, label = '24H Price Trend' }: SparklineChartProps) {
@@ -23,6 +41,7 @@ export function SparklineChart({ points, positive = true, label = '24H Price Tre
   const max = Math.max(...prices)
   const span = max - min || 1
   const barColor = positive ? theme.emerald : theme.red
+  const bars = sampleBars(points, MAX_BARS)
 
   return (
     <View style={styles.container}>
@@ -33,7 +52,7 @@ export function SparklineChart({ points, positive = true, label = '24H Price Tre
         </Text>
       </View>
       <View style={styles.barsRow}>
-        {points.slice(-24).map((pt, idx) => {
+        {bars.map((pt, idx) => {
           const ratio = (pt.price - min) / span
           const heightPct = Math.max(12, Math.round(ratio * 100))
           return (
@@ -44,7 +63,7 @@ export function SparklineChart({ points, positive = true, label = '24H Price Tre
                   {
                     height: `${heightPct}%`,
                     backgroundColor: barColor,
-                    opacity: 0.35 + (idx / Math.max(1, points.length)) * 0.65,
+                    opacity: 0.35 + (idx / Math.max(1, bars.length - 1)) * 0.65,
                   },
                 ]}
               />

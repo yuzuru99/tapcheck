@@ -2,7 +2,7 @@ import Clipboard from '@react-native-clipboard/clipboard'
 import { getAddMemoInstruction } from '@solana-program/memo'
 import * as Haptics from 'expo-haptics'
 import * as WebBrowser from 'expo-web-browser'
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   AppState,
@@ -396,11 +396,14 @@ export function CheckTab({
     }
   }, [checkClipboard, loadFeatured, result?.token.address, runInspect])
 
+  const lastRefreshNonceRef = useRef(0)
+
   useEffect(() => {
-    if (refreshNonce > 0) {
+    if (refreshNonce > 0 && refreshNonce !== lastRefreshNonceRef.current) {
+      lastRefreshNonceRef.current = refreshNonce
       void handleManualRefresh()
     }
-  }, [refreshNonce])
+  }, [handleManualRefresh, refreshNonce])
 
   useEffect(() => {
     if (externalQuery) {

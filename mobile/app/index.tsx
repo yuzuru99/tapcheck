@@ -1,6 +1,6 @@
 import * as Linking from 'expo-linking'
 import { useLocalSearchParams, useRouter } from 'expo-router'
-import { useShareIntent } from 'expo-share-intent'
+import { useShareIntentContext } from 'expo-share-intent'
 import { History as HistoryIcon, Info, RefreshCw, ShieldCheck, Wallet as WalletIcon, Radar as RadarIcon } from 'lucide-react-native'
 import React, { useCallback, useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
@@ -47,27 +47,33 @@ export default function HomeScreen() {
   }, [networks, selectedNetwork.id, setSelectedNetwork])
 
   // Content shared from another app (Telegram "Share" -> TapCheck).
-  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent()
+  // Reads from the root ShareIntentProvider in app/_layout.tsx so we don't mount
+  // a second hook instance that races on ExpoShareIntentSingleton.intent.
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext()
   useEffect(() => {
     if (!hasShareIntent) return
     const shared = [shareIntent?.text, shareIntent?.webUrl]
       .filter((value): value is string => typeof value === 'string')
       .join(' ')
     const candidate = extractClipboardSolanaCandidate(shared)
-    if (candidate) {
-      setExternalQuery(candidate)
-      setInspectedWallet(null)
-      setTab('check')
-    }
     resetShareIntent()
+    if (candidate) {
+      queueMicrotask(() => {
+        setExternalQuery(candidate)
+        setInspectedWallet(null)
+        setTab('check')
+      })
+    }
   }, [hasShareIntent, shareIntent, resetShareIntent])
 
   useEffect(() => {
     const q = typeof routeParams.q === 'string' ? routeParams.q : null
     if (!q || q.length === 0) return
-    setExternalQuery(q)
-    setInspectedWallet(null)
-    setTab('check')
+    queueMicrotask(() => {
+      setExternalQuery(q)
+      setInspectedWallet(null)
+      setTab('check')
+    })
   }, [routeParams.q, routeParams.t])
 
   useEffect(() => {

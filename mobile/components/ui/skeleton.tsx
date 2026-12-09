@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Animated, Easing, StyleSheet, View, type DimensionValue } from 'react-native'
 import { radius, space, theme } from '@/constants/theme'
 
@@ -11,7 +11,7 @@ interface SkeletonProps {
 
 /** Shimmering placeholder block — replaces the bare spinner on first load. */
 export function Skeleton({ width = '100%', height = 12, radiusSize = 8, style }: SkeletonProps) {
-  const pulse = useRef(new Animated.Value(0.35)).current
+  const [pulse] = useState(() => new Animated.Value(0.35))
 
   useEffect(() => {
     const loop = Animated.loop(

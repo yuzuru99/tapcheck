@@ -1,55 +1,63 @@
-import * as BackgroundTask from 'expo-background-task'
-import * as TaskManager from 'expo-task-manager'
-import { Platform } from 'react-native'
+import { AppState, Platform } from 'react-native'
 import { runRadarCheck } from '@/services/tapcheck-api'
 import { notifyRadarTriggers } from '@/services/radar-notifications'
 import { loadRadarRules } from '@/services/watchlist-store'
 
-export const RADAR_BACKGROUND_TASK = 'tapcheck-radar-check'
-/** Android WorkManager minimum is 15 minutes. */
-const MIN_INTERVAL_MINUTES = 15
+/**
+ * Radar scheduling.
+ *
+ * This used to be an Android background task (expo-background-task/WorkManager).
+ * That pulled androidx.work into the release build, whose startup initialiser
+ * killed the process before the JS bundle loaded
+ * (`NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init>`), so the
+ * sweep now runs while the app is alive: every few minutes, and immediately when
+ * the app comes back to the foreground.
+ *
+ * Out-of-app delivery is the backend's job: rules are mirrored with
+ * syncRadarPush() and a scheduled job POSTs /api/watch/scan, which pushes via
+ * Expo. See services/push-register.ts.
+ */
 
-// Task definition must exist at module scope so the OS can boot the headless
-// JS context and find it. index.js imports this file before expo-router/entry.
-if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(RADAR_BACKGROUND_TASK)) {
-  TaskManager.defineTask(RADAR_BACKGROUND_TASK, async () => {
-    try {
-      const rules = await loadRadarRules()
-      if (rules.length === 0) return BackgroundTask.BackgroundTaskResult.Success
-      const res = await runRadarCheck(rules)
-      await notifyRadarTriggers(res.results)
-      return BackgroundTask.BackgroundTaskResult.Success
-    } catch {
-      return BackgroundTask.BackgroundTaskResult.Failed
-    }
-  })
+export const RADAR_CHECK_INTERVAL_MS = 5 * 60 * 1000
+
+let interval: ReturnType<typeof setInterval> | null = null
+let subscription: { remove: () => void } | null = null
+let running = false
+
+async function tick(): Promise<void> {
+  if (running) return
+  if (Platform.OS !== 'web' && AppState.currentState !== 'active') return
+  running = true
+  try {
+    const rules = await loadRadarRules()
+    if (rules.length === 0) return
+    const res = await runRadarCheck(rules)
+    await notifyRadarTriggers(res.results)
+  } catch {
+    // A failed sweep is not worth surfacing: the next tick retries.
+  } finally {
+    running = false
+  }
 }
 
+/** Starts the in-app sweep. Returns false where it cannot run (web). */
 export async function registerRadarBackgroundTask(): Promise<boolean> {
   if (Platform.OS === 'web') return false
-  try {
-    const status = await BackgroundTask.getStatusAsync()
-    if (status === BackgroundTask.BackgroundTaskStatus.Restricted) return false
-    const already = await TaskManager.isTaskRegisteredAsync(RADAR_BACKGROUND_TASK)
-    if (already) return true
-    await BackgroundTask.registerTaskAsync(RADAR_BACKGROUND_TASK, {
-      minimumInterval: MIN_INTERVAL_MINUTES,
-    })
-    return true
-  } catch {
-    // Background execution is a bonus: on devices where it is blocked the
-    // foreground check still runs whenever the user opens Radar.
-    return false
-  }
+  if (interval) return true
+  interval = setInterval(() => {
+    void tick()
+  }, RADAR_CHECK_INTERVAL_MS)
+  subscription = AppState.addEventListener('change', (state) => {
+    if (state === 'active') void tick()
+  })
+  return true
 }
 
 export async function unregisterRadarBackgroundTask(): Promise<void> {
-  if (Platform.OS === 'web') return
-  try {
-    if (await TaskManager.isTaskRegisteredAsync(RADAR_BACKGROUND_TASK)) {
-      await BackgroundTask.unregisterTaskAsync(RADAR_BACKGROUND_TASK)
-    }
-  } catch {
-    // ignore
+  if (interval) {
+    clearInterval(interval)
+    interval = null
   }
+  subscription?.remove()
+  subscription = null
 }
