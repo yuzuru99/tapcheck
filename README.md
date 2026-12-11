@@ -17,14 +17,16 @@ TapCheck is a native Android app scaffolded from Solana Mobile's official `expo-
    - **Clipboard Auto-Detect, Ticker Search & Deep-Link URL Handling (`ACTION_VIEW`):** Copy any Solana mint/pool CA, DexScreener/Pump.fun/Solscan URL, ticker (`NVDAx`, `BONK`), or `.skr` domain on your phone and inspect in one tap.
    - **Long-Tail Safety & GMGN-Style Memecoin Intel Mode:** Evaluates `mint_authority`, `freeze_authority`, `gt_score`, pool age, liquidity depth, non-LP top-10 holder concentration, developer wallet holding %, **same-block multi-wallet buy bursts**, **equal-balance holder clusters**, and **Smart Wallets (Top Traders PnL)** — triggering native Android **Haptic Error Feedback** on `HIGH_RISK` or `BUNDLE SIGNAL: HIGH`, with 1-tap wallet inspection.
    - **RWA / Tokenized Stock Fair-Price Mode:** Automatically detects verified CoinGecko RWA & issuer-managed assets (blocking unverified ticker-spoofed scam tokens while avoiding false-positive rug warnings on regulated authorities) and displays a **Fair-Price Spread Meter** (`Solana Pool Price` vs `Market Reference Price`).
-   - **Dual-Network Execution:** Swap via Jupiter on Mainnet, or sign a verified onchain **Solana Memo Proof** via MWA/Seeker Connect on Devnet (for zero-cost judge testing with Fake Wallet).
+   - **Read-only on Mainnet:** Check analyzes public Solana data without swapping or signing transactions.
 2. **Wallet Sentinel & Real PnL:**
-   - Connects via **Seeker Connect / Mobile Wallet Adapter** (Mainnet & Devnet toggle).
+   - Authorizes access to a public Mainnet address via **Seeker Connect / Mobile Wallet Adapter**. No transaction signature is requested.
    - Displays `.skr` domain identity, onchain **Seeker Genesis Token (SGT)** verification badge, **SKR** token balance, Solana portfolio value, **Realised/Unrealised PnL**, and **CoinGecko AI Insights**.
-   - Includes an honest `0`-balance state plus a clearly labeled **Sample Active Wallet (Read-Only)** preview toggle for testing with an empty Devnet Fake Wallet.
+   - Hides unpriced holdings by default. Reveal them with **Hide unpriced tokens**; these rows show **No price**, not a zero-dollar valuation. A sample wallet is available for read-only previews.
 3. **Radar & Live Watchlist:**
-   - Local watchlist persisted on-device (up to 5 watchers for standard wallets; unlimited for SGT Verified Seeker owners).
+   - Watchlist rules persisted on-device: up to 5 watchers for standard wallets, 25 for SGT Verified Seeker owners.
    - Evaluates LP-drop %, RWA fair-spread targets, and price triggers via the backend proxy with haptic alert feedback.
+   - **App open:** a foreground sweep runs every 5 minutes and whenever the app returns to the foreground, firing local notifications.
+   - **App closed:** the app registers its Expo push token and rules with the backend (Cloudflare KV). A separate Cloudflare cron Worker (`backend/radar-scheduler/`, `*/5 * * * *`) triggers `/api/watch/scan`, which sends push alerts through Expo Push / FCM V1 with a 30-minute cooldown per rule. No Android background task (WorkManager) is used, so the release APK has no background-job crash surface.
 
 ---
 
@@ -49,9 +51,9 @@ All CoinGecko calls run exclusively through `backend/` (`x-cg-pro-api-key` store
 ## How Solana Mobile is used
 
 - **Official Template:** Scaffolded with `npx solana-mobile@latest create mobile --template expo-kit-minimal` (native Android, no web wrapper / PWA / webshell).
-- **Seeker Connect & Mobile Wallet Adapter:** Powered by `@solana-mobile/seeker-connect-react-native`, `@wallet-ui/react-native-kit`, `@solana/kit`, and `@solana-program/memo`.
+- **Seeker Connect & Mobile Wallet Adapter:** Powered by `@solana-mobile/seeker-connect-react-native`, `@wallet-ui/react-native-kit`, and `@solana/kit`. The app never builds, signs, or sends a transaction: MWA authorization only exposes the public Mainnet address, so no SOL balance is needed.
 - **Seeker-Specific Integrations:**
-  - **Seeker Genesis Token (SGT):** Backend verifies Token-2022 group membership (`GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te`) to unlock unlimited Radar watchers and display the `SGT Verified` badge.
+  - **Seeker Genesis Token (SGT):** Backend verifies Token-2022 group membership (`GT22s89nU4iWFkNXj1Bw6uYhJJWDRPpShHt4Bk8f99Te`) to raise the Radar limit from 5 to 25 watchers and display the `SGT Verified` badge.
   - **SKR Token:** Reads onchain `SKR` balance (`SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3`) and includes 1-tap inspect preset.
   - **`.skr` Domains:** Resolves `.skr` handles to wallet addresses and displays primary `.skr` identity.
 - **Solana dApp Store Readiness:** Includes `mobile/eas.json` (`dapp-store` release APK profile) and hosted `/privacy` and `/terms` routes on the backend proxy.
@@ -103,6 +105,8 @@ Install the resulting APK on a Seeker device or Android emulator with [Fake Wall
 
 ---
 
-## Screenshots
+## Try it
 
-*(Add 2–4 live Android screenshots/GIFs here after APK verification on device/emulator before final Superteam Earn submission.)*
+- **APK:** [GitHub Releases](https://github.com/yuzuru99/tapcheck/releases/latest) — install on a Seeker or any Android device, then connect with the Seeker wallet or [Fake Wallet](https://github.com/solana-mobile/mobile-wallet-adapter/releases). An empty wallet works; a sample wallet preview is built in.
+- **Public API:** [`https://tapcheck-api.pages.dev/health`](https://tapcheck-api.pages.dev/health) · [privacy](https://tapcheck-api.pages.dev/privacy) · [terms](https://tapcheck-api.pages.dev/terms)
+- **Demo video:** _link added at submission_

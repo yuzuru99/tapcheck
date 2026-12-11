@@ -20,6 +20,8 @@ npm run deploy
 
 Verifikasi: https://tapcheck-api.pages.dev/health → `ok: true`, `coingeckoConfigured: true`; cek juga `/privacy` dan `/terms`.
 
+For closed-app Radar alerts, follow the [Radar push activation runbook](radar-push-setup.md). The standard APK is foreground-only unless Firebase is configured.
+
 ## B. Preview UI di browser (sebelum build APK)
 
 ```powershell
@@ -46,7 +48,7 @@ APK release `arm64-v8a` di-compile di cloud EAS dengan `EXPO_PUBLIC_API_URL=http
 1. Push `D:\Hermes-Project\trading\tapcheck` ke public GitHub repo — pastikan `.env` & `.dev.vars` tidak ikut.
 2. Upload `.apk` ke GitHub Releases, taruh link download di bagian atas `README.md`.
 3. 2–4 screenshot dari APK yang jalan di BlueStacks/Android → masukkan ke `README.md`.
-4. Video demo ≤ 3 menit (3 kategori, inspect RWA `NVDAx` + memecoin trending dengan badge GMGN, connect & sign Devnet pakai Fake Wallet/MWA) → submit ke listing **Seeker Mobile Apps**.
+4. Video demo ≤ 3 menit (3 kategori, inspect RWA `NVDAx` + memecoin trending dengan badge GMGN, connect read-only di Mainnet lewat Seeker Connect/MWA) → submit ke listing **Seeker Mobile Apps**.
 
 ---
 
