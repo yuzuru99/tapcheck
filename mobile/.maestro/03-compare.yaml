@@ -5,34 +5,34 @@ name: Compare two checked tokens
     clearState: true
 # Two checks so the history has something to compare.
 - tapOn:
-    id: "check-input"
-- inputText: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+    id: 'check-input'
+- inputText: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
 - hideKeyboard
 - tapOn:
-    id: "check-submit"
+    id: 'check-submit'
 - extendedWaitUntil:
     visible:
-      id: "verdict-banner"
+      id: 'verdict-banner'
     timeout: 90000
 
 - tapOn:
-    id: "check-input"
+    id: 'check-input'
 - eraseText
-- inputText: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"
+- inputText: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'
 - hideKeyboard
 - tapOn:
-    id: "check-submit"
+    id: 'check-submit'
 - extendedWaitUntil:
     visible:
-      id: "verdict-banner"
+      id: 'verdict-banner'
     timeout: 90000
 
 - tapOn:
-    id: "open-history"
-- assertVisible: "Compare .* vs .*"
-- tapOn: "Compare .*"
-- assertVisible: "Comparing two tokens"
+    id: 'open-history'
+- assertVisible: 'Compare .* vs .*'
+- tapOn: 'Compare .*'
+- assertVisible: 'Comparing two tokens'
 - extendedWaitUntil:
-    visible: "Safety score"
+    visible: 'Safety score'
     timeout: 90000
-- assertVisible: "Deepest pool"
+- assertVisible: 'Deepest pool'

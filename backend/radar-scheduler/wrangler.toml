@@ -1,0 +1,12 @@
+name = "tapcheck-radar-scheduler"
+main = "worker.mjs"
+compatibility_date = "2026-06-01"
+compatibility_flags = ["fetch_redirect_error"]
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+RADAR_API_BASE = "https://tapcheck-api.pages.dev"

@@ -3,25 +3,25 @@ name: History keeps the last check and reopens it
 ---
 - launchApp:
     clearState: true
-- assertVisible: "Check before you tap"
+- assertVisible: 'Check before you tap'
 - tapOn:
-    id: "check-input"
-- inputText: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+    id: 'check-input'
+- inputText: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
 - hideKeyboard
 - tapOn:
-    id: "check-submit"
+    id: 'check-submit'
 - extendedWaitUntil:
     visible:
-      id: "verdict-banner"
+      id: 'verdict-banner'
     timeout: 90000
 - tapOn:
-    id: "open-history"
-- assertVisible: "History"
-- assertVisible: "BONK"
+    id: 'open-history'
+- assertVisible: 'History'
+- assertVisible: 'BONK'
 - tapOn:
-    id: "history-row-BONK"
+    id: 'history-row-BONK'
 # Re-checking from history lands back on the result card.
 - extendedWaitUntil:
     visible:
-      id: "verdict-banner"
+      id: 'verdict-banner'
     timeout: 90000

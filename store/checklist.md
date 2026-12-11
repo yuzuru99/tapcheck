@@ -18,7 +18,7 @@ Captions (English, ≤60 chars each):
 1. "See the bundle and the authorities before you buy"
 2. "Market cap, 1h move and distance from ATH"
 3. "Track portfolio value on your device"
-4. "Arm rules, get pushed when liquidity moves"
+4. "Watch liquidity, price moves, and RWA spreads"
 5. "Compare two tokens row by row"
 
 ## Icon & branding

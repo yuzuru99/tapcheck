@@ -48,7 +48,7 @@ function compare(
   right: number | null | undefined,
   render: (value: number | null | undefined) => string,
   direction: 'higher' | 'lower' | 'none',
-  tolerance = 0
+  tolerance = 0,
 ): CompareRow {
   const l = typeof left === 'number' && Number.isFinite(left) ? left : null
   const r = typeof right === 'number' && Number.isFinite(right) ? right : null
@@ -64,7 +64,7 @@ function compareBool(
   label: string,
   left: boolean | null | undefined,
   right: boolean | null | undefined,
-  good: boolean
+  good: boolean,
 ): CompareRow {
   const render = (value: boolean | null | undefined) =>
     value === null || value === undefined ? 'Unknown' : value ? 'Yes' : 'No'
@@ -77,18 +77,65 @@ function compareBool(
 
 export function buildComparison(left: InspectResponse, right: InspectResponse): CompareResult {
   const rows: CompareRow[] = [
-    compare('Safety score', left.assessment.score, right.assessment.score, (v) => (v == null ? 'N/A' : `${Math.round(v)}/100`), 'higher'),
+    compare(
+      'Safety score',
+      left.assessment.score,
+      right.assessment.score,
+      (v) => (v == null ? 'N/A' : `${Math.round(v)}/100`),
+      'higher',
+    ),
     compare('Market cap', left.market?.marketCapUsd, right.market?.marketCapUsd, formatUsdShort, 'none'),
     compare('Deepest pool', left.security.liquidityUsd, right.security.liquidityUsd, formatUsdShort, 'higher'),
     compare('Volume 24h', left.security.volume24hUsd, right.security.volume24hUsd, formatUsdShort, 'higher'),
-    compare('1h change', left.market?.change1hPct, right.market?.change1hPct, (v) => (v == null ? 'N/A' : pct(v)), 'higher'),
-    compare('24h change', left.token.priceChange24hPct, right.token.priceChange24hPct, (v) => (v == null ? 'N/A' : pct(v)), 'higher'),
-    compare('From ATH', left.market?.athChangePct, right.market?.athChangePct, (v) => (v == null ? 'N/A' : pct(v, 1)), 'higher'),
-    compare('Holders', left.security.holderCount, right.security.holderCount, (v) => (v == null ? 'N/A' : Math.round(v).toLocaleString()), 'higher'),
-    compare('Top-10 holders', left.security.top10HolderPct, right.security.top10HolderPct, (v) => (v == null ? 'N/A' : `${v.toFixed(1)}%`), 'lower'),
-    compare('Transfer fee', left.security.transferFeeBps, right.security.transferFeeBps, (v) => (v == null ? 'None' : `${v / 100}%`), 'lower'),
+    compare(
+      '1h change',
+      left.market?.change1hPct,
+      right.market?.change1hPct,
+      (v) => (v == null ? 'N/A' : pct(v)),
+      'higher',
+    ),
+    compare(
+      '24h change',
+      left.token.priceChange24hPct,
+      right.token.priceChange24hPct,
+      (v) => (v == null ? 'N/A' : pct(v)),
+      'higher',
+    ),
+    compare(
+      'From ATH',
+      left.market?.athChangePct,
+      right.market?.athChangePct,
+      (v) => (v == null ? 'N/A' : pct(v, 1)),
+      'higher',
+    ),
+    compare(
+      'Holders',
+      left.security.holderCount,
+      right.security.holderCount,
+      (v) => (v == null ? 'N/A' : Math.round(v).toLocaleString()),
+      'higher',
+    ),
+    compare(
+      'Top-10 holders',
+      left.security.top10HolderPct,
+      right.security.top10HolderPct,
+      (v) => (v == null ? 'N/A' : `${v.toFixed(1)}%`),
+      'lower',
+    ),
+    compare(
+      'Transfer fee',
+      left.security.transferFeeBps,
+      right.security.transferFeeBps,
+      (v) => (v == null ? 'None' : `${v / 100}%`),
+      'lower',
+    ),
     compareBool('Sell route to SOL', left.security.sellable, right.security.sellable, true),
-    compareBool('Mint authority revoked', left.security.mintAuthorityEnabled === null ? null : !left.security.mintAuthorityEnabled, right.security.mintAuthorityEnabled === null ? null : !right.security.mintAuthorityEnabled, true),
+    compareBool(
+      'Mint authority revoked',
+      left.security.mintAuthorityEnabled === null ? null : !left.security.mintAuthorityEnabled,
+      right.security.mintAuthorityEnabled === null ? null : !right.security.mintAuthorityEnabled,
+      true,
+    ),
   ]
 
   return {

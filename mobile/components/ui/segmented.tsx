@@ -27,7 +27,7 @@ export function Segmented<K extends string>({ items, value, onChange }: Segmente
             accessibilityState={{ selected: active }}
             style={[styles.seg, active && styles.segActive]}
           >
-            <Text style={[styles.text, active && styles.textActive]} numberOfLines={1}>
+            <Text style={[styles.text, active && styles.textActive]} numberOfLines={2}>
               {item.label}
             </Text>
           </Pressable>
@@ -47,12 +47,26 @@ const styles = StyleSheet.create({
     padding: 3,
     gap: 3,
   },
-  seg: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, borderRadius: radius.xs },
-  segActive: {
-    backgroundColor: theme.surfaceRaised,
+  seg: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingVertical: 6,
+    borderRadius: radius.xs,
     borderWidth: 1,
-    borderColor: theme.borderStrong,
+    borderColor: 'transparent',
   },
-  text: { color: theme.textMuted, fontSize: typeScale.tiny, fontWeight: '700', paddingHorizontal: space.xs },
-  textActive: { color: theme.text, fontWeight: '800' },
+  segActive: {
+    backgroundColor: theme.accentWash,
+    borderColor: theme.accentStroke,
+  },
+  text: {
+    color: theme.textMuted,
+    fontSize: typeScale.tiny,
+    fontWeight: '700',
+    paddingHorizontal: space.xs,
+    textAlign: 'center',
+  },
+  textActive: { color: theme.accent, fontWeight: '800' },
 })

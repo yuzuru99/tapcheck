@@ -3,16 +3,10 @@ import { useRouter } from 'expo-router'
 import React from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import {
-  ChevronLeft,
-  ExternalLink,
-  FileText,
-  Layers,
-  Radar,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react-native'
+import { ExternalLink, FileText, Layers, Radar, ShieldCheck, Sparkles } from 'lucide-react-native'
 import { Pill } from '@/components/ui/pill'
+import { TapCheckMark } from '@/components/ui/tapcheck-mark'
+import { PageHeading, workspaceStyles } from '@/components/ui/workspace-ui'
 import { t, useLang, type Lang } from '@/services/i18n'
 import { AppConfig } from '@/constants/app-config'
 import { radius, space, theme, type as typeScale, type Tone } from '@/constants/theme'
@@ -36,7 +30,7 @@ const PILLARS: { icon: React.ReactNode; tone: Tone; title: string; body: string 
     icon: <Radar size={15} color={theme.amber} strokeWidth={2.3} />,
     tone: 'amber',
     title: 'Live watchers',
-    body: 'Arm LP-drop, dip, pump or spread rules and get a background check every ~15 minutes with local notifications.',
+    body: 'Set LP-drop, dip, pump or spread rules. Run a check manually or keep TapCheck open for automatic checks.',
   },
 ]
 
@@ -50,26 +44,16 @@ export default function AboutScreen() {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <View style={styles.topBar}>
-        <Pressable
-          style={styles.backBtn}
-          onPress={() => router.back()}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-        >
-          <ChevronLeft size={16} color={theme.text} strokeWidth={2.6} />
-        </Pressable>
-        <Text style={styles.topTitle}>About</Text>
-        <View style={styles.backBtnSpacer} />
-      </View>
-
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <View style={styles.hero}>
-          <View style={styles.heroGlow} pointerEvents="none" />
+      <ScrollView contentContainerStyle={workspaceStyles.scroll}>
+        <PageHeading
+          eyebrow="Preferences"
+          title="Settings"
+          onBack={() => router.back()}
+          description="Language, app information, and legal links."
+        />
+        <View style={workspaceStyles.panel}>
           <View style={styles.heroTop}>
-            <View style={styles.logo}>
-              <Text style={styles.logoText}>T</Text>
-            </View>
+            <TapCheckMark size={40} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.appName}>TapCheck</Text>
               <Text style={styles.appMeta}>v{APP_VERSION} · Solana Seeker</Text>
@@ -77,12 +61,36 @@ export default function AboutScreen() {
             <Pill label="BETA" tone="emerald" />
           </View>
           <Text style={styles.tagline}>
-            Two-mode pre-trade safety: bundle &amp; authority checks for long-tail memecoins, fair-price
-            spread for tokenised RWAs.
+            Two-mode pre-trade safety: bundle &amp; authority checks for long-tail memecoins, fair-price spread for
+            tokenised RWAs.
           </Text>
         </View>
 
         <View style={styles.card}>
+          <Text style={styles.sectionTitle}>{t('about.language')}</Text>
+          <View style={styles.langRow}>
+            {[
+              { key: 'en' as Lang, label: 'English' },
+              { key: 'id' as Lang, label: 'Bahasa Indonesia' },
+            ].map((opt) => {
+              const active = lang === opt.key
+              return (
+                <Pressable
+                  key={opt.key}
+                  style={[styles.langBtn, active && styles.langBtnActive]}
+                  onPress={() => setLang(opt.key)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={opt.label}
+                >
+                  <Text style={[styles.langBtnText, active && styles.langBtnTextActive]}>{opt.label}</Text>
+                </Pressable>
+              )
+            })}
+          </View>
+        </View>
+
+        <View style={workspaceStyles.panel}>
           <Text style={styles.sectionTitle}>What it checks</Text>
           {PILLARS.map((p) => (
             <View key={p.title} style={styles.pillarRow}>
@@ -96,37 +104,11 @@ export default function AboutScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>{t('about.language')}</Text>
-          <View style={styles.langRow}>
-            {([
-              { key: 'en' as Lang, label: 'English' },
-              { key: 'id' as Lang, label: 'Bahasa Indonesia' },
-            ]).map((opt) => {
-              const active = lang === opt.key
-              return (
-                <Pressable
-                  key={opt.key}
-                  style={[styles.langBtn, active && styles.langBtnActive]}
-                  onPress={() => setLang(opt.key)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  accessibilityLabel={opt.label}
-                >
-                  <Text style={[styles.langBtnText, active && styles.langBtnTextActive]}>
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              )
-            })}
-          </View>
-        </View>
-
-        <View style={styles.card}>
           <Text style={styles.sectionTitle}>Data &amp; networks</Text>
           <Row label="Market & onchain data" value="CoinGecko API" />
-          <Row label="Networks" value="Solana Devnet · Mainnet" />
+          <Row label="Network" value="Solana Mainnet" />
           <Row label="Wallet" value="Seeker / Mobile Wallet Adapter" />
-          <Row label="Onchain proof" value="Memo instruction sign" />
+          <Row label="Wallet access" value="Read-only; no transactions" />
         </View>
 
         <View style={styles.card}>
@@ -152,16 +134,14 @@ export default function AboutScreen() {
             <ExternalLink size={13} color={theme.textDisabled} strokeWidth={2.2} />
           </Pressable>
           <Text style={styles.disclaimer}>
-            TapCheck is a research tool, not financial advice. Scores are heuristics from public data —
-            always verify before trading.
+            TapCheck is a research tool, not financial advice. Scores are heuristics from public data — always verify
+            before trading.
           </Text>
         </View>
 
         <View style={styles.creditCard}>
           <Sparkles size={14} color={theme.emerald} strokeWidth={2.2} />
-          <Text style={styles.credit}>
-            Built for the Solana Seeker · Superteam Earn submission
-          </Text>
+          <Text style={styles.credit}>Built for the Solana Seeker · Superteam Earn submission</Text>
         </View>
       </ScrollView>
     </SafeAreaView>

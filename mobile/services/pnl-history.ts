@@ -38,9 +38,7 @@ export function mergeSnapshot(existing: PnlSnapshot[], reading: PortfolioReading
   }
   const bucket = Math.floor(now.getTime() / ONE_HOUR_MS)
   const kept = existing.filter((point) => Math.floor(new Date(point.at).getTime() / ONE_HOUR_MS) !== bucket)
-  return [...kept, snapshot]
-    .sort((a, b) => (a.at < b.at ? -1 : 1))
-    .slice(-MAX_POINTS)
+  return [...kept, snapshot].sort((a, b) => (a.at < b.at ? -1 : 1)).slice(-MAX_POINTS)
 }
 
 /** Chart series of portfolio value over time. */

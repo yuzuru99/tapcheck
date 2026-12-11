@@ -43,6 +43,10 @@ if (Platform.OS === 'android') {
   })
 }
 
+export async function hasRadarNotificationPermission(): Promise<boolean> {
+  return Platform.OS !== 'web' && (await Notifications.getPermissionsAsync()).granted
+}
+
 export async function ensureRadarNotificationPermission(): Promise<boolean> {
   if (Platform.OS === 'web') return false
   const current = await Notifications.getPermissionsAsync()
@@ -103,9 +107,7 @@ export async function clearAlertLog(): Promise<void> {
  * and append them to the on-device alert log so the Radar tab can show history.
  * Returns the number of notifications actually shown.
  */
-export async function notifyRadarTriggers(
-  results: RadarCheckResult[],
-): Promise<number> {
+export async function notifyRadarTriggers(results: RadarCheckResult[]): Promise<number> {
   const triggered = results.filter((r) => r.triggered)
   if (triggered.length === 0) return 0
 

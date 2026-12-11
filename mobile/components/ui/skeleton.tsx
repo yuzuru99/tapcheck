@@ -36,10 +36,7 @@ export function Skeleton({ width = '100%', height = 12, radiusSize = 8, style }:
 
   return (
     <Animated.View
-      style={[
-        { width, height, borderRadius: radiusSize, backgroundColor: theme.surfaceRaised, opacity: pulse },
-        style,
-      ]}
+      style={[{ width, height, borderRadius: radiusSize, backgroundColor: theme.surfaceRaised, opacity: pulse }, style]}
     />
   )
 }

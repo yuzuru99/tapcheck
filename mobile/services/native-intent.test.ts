@@ -6,9 +6,7 @@ const NVDAX = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh'
 
 describe('rewriteIncomingSystemPath', () => {
   it('rewrites tapcheck://t/<mint> share links to root inspector query', () => {
-    expect(rewriteIncomingSystemPath(`tapcheck://t/${BONK}`, 1700000000000)).toBe(
-      `/?q=${BONK}&t=1700000000000`,
-    )
+    expect(rewriteIncomingSystemPath(`tapcheck://t/${BONK}`, 1700000000000)).toBe(`/?q=${BONK}&t=1700000000000`)
   })
 
   it('rewrites Android intentFilter URLs from GMGN, Pump.fun, DexScreener, Photon, and Solscan', () => {

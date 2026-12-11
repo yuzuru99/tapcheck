@@ -30,6 +30,11 @@ ALLOWED_ORIGINS = "*"
 # id = "<paste-namespace-id>"
 
 
+# Radar watcher registrations and alert cooldowns.
+[[kv_namespaces]]
+binding = "WATCH_KV"
+id = "37c2284ef20d424892fd5e21d390523b"
+
 # Deploy to Cloudflare Pages (*.pages.dev):
 #   npx wrangler pages project create tapcheck-api --production-branch main
 #   npx wrangler pages secret put COINGECKO_API_KEY --project-name tapcheck-api

@@ -65,7 +65,12 @@ const styles = StyleSheet.create({
 /** Convenience: neutral "muted label" chip used in list meta rows. */
 export function MetaChip({ label }: { label: string }) {
   return (
-    <View style={[styles.base, { backgroundColor: theme.neutralBg, borderColor: 'transparent', paddingHorizontal: 6, paddingVertical: 2 }]}>
+    <View
+      style={[
+        styles.base,
+        { backgroundColor: theme.neutralBg, borderColor: 'transparent', paddingHorizontal: 6, paddingVertical: 2 },
+      ]}
+    >
       <Text style={{ color: theme.textMuted, fontSize: typeScale.micro, fontWeight: '700' }}>{label}</Text>
     </View>
   )

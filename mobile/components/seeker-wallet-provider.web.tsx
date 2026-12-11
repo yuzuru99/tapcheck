@@ -1,8 +1,4 @@
-import type {
-  DappIdentity,
-  SeekerSignInPayload,
-  SeekerSignInResult,
-} from '@solana-mobile/seeker-connect-react-native'
+import type { DappIdentity, SeekerSignInPayload, SeekerSignInResult } from '@solana-mobile/seeker-connect-react-native'
 import type { Address, Instruction } from '@solana/kit'
 import { Client, createDefaultClient, SolanaCluster } from '@wallet-ui/react-native-kit'
 import React, { createContext, PropsWithChildren, useContext, useMemo, useState } from 'react'

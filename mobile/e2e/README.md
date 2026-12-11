@@ -1,5 +1,7 @@
 # End-to-end tests
 
+For the current TapCheck screen and supported flows, use [Seeker acceptance and Fake Wallet smoke test](seeker-acceptance.md). The older notes below describe the original demo UI and are retained only as troubleshooting history.
+
 The Vitest suite mocks the Mobile Wallet Adapter transport, so it never proves the app can actually
 talk to a wallet. These tests do: the real app, on an emulator, handing off to a real wallet app and
 back.

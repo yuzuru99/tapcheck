@@ -1,5 +1,4 @@
 import Clipboard from '@react-native-clipboard/clipboard'
-import { getAddMemoInstruction } from '@solana-program/memo'
 import * as Haptics from 'expo-haptics'
 import * as WebBrowser from 'expo-web-browser'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
@@ -12,34 +11,23 @@ import {
   Share,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native'
 import { SparklineChart } from '@/components/sparkline-chart'
 import { t, useLang, verdictText } from '@/services/i18n'
+import type { RadarRuleAddStatus } from '@/services/radar-rules'
 import { loadInspectResult, saveInspectResult, staleLabel } from '@/services/inspect-cache'
 import { reportError } from '@/services/telemetry'
-import {
-  ArrowRight,
-  ChevronLeft,
-  ChevronRight,
-  ClipboardPaste,
-  RefreshCw,
-  Search,
-} from 'lucide-react-native'
+import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react-native'
 import { Segmented } from '@/components/ui/segmented'
 import { ScoreRing } from '@/components/ui/score-ring'
 import { Skeleton, SkeletonRow } from '@/components/ui/skeleton'
 import { StatTile } from '@/components/ui/stat-tile'
 import { TokenRow } from '@/components/ui/token-row'
-import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { theme } from '@/constants/theme'
-import { useNetwork } from '@/features/network/use-network'
-import {
-  loadRecentChecked,
-  recordRecentChecked,
-  type RecentCheckedToken,
-} from '@/services/history-store'
+import { PageHeading, SectionHeading, workspaceStyles } from '@/components/ui/workspace-ui'
+import { CheckStart } from './check-start'
+import { loadRecentChecked, recordRecentChecked, type RecentCheckedToken } from '@/services/history-store'
 import {
   extractClipboardSolanaCandidate,
   fetchDiscoverPage,
@@ -59,7 +47,7 @@ interface CheckTabProps {
   homeNonce: number
   refreshNonce: number
   onConsumeExternalQuery: () => void
-  onAddRadarRule: (rule: RadarRule) => Promise<void>
+  onAddRadarRule: (rule: RadarRule) => Promise<RadarRuleAddStatus>
   onInspectWallet: (walletAddress: string) => void
 }
 
@@ -187,7 +175,11 @@ function TagPill({ label, tone }: { label: string; tone: BadgeTone }) {
 
 function TokenAvatar({ symbol, tone }: { symbol: string; tone: BadgeTone }) {
   const c = toneColors(tone)
-  const initials = symbol.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'TK'
+  const initials =
+    symbol
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .slice(0, 2)
+      .toUpperCase() || 'TK'
   return (
     <View style={[styles.avatar, { backgroundColor: c.bg, borderColor: c.border }]}>
       <Text style={[styles.avatarText, { color: c.fg }]}>{initials}</Text>
@@ -224,9 +216,6 @@ export function CheckTab({
   onInspectWallet,
 }: CheckTabProps) {
   useLang() // re-render labels when the language changes
-  const { account, connect, sendTransactions } = useSeekerWallet()
-  const { selectedNetwork } = useNetwork()
-  const isDevnet = selectedNetwork.id.includes('devnet')
 
   const [input, setInput] = useState('')
   const [clipboardCandidate, setClipboardCandidate] = useState<string | null>(null)
@@ -247,6 +236,9 @@ export function CheckTab({
     vetted: true,
   })
   const [loadingMore, setLoadingMore] = useState(false)
+  const [discoveryStatus, setDiscoveryStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const discoveryRequest = useRef(0)
+  const inspectRequest = useRef(0)
   const [activeCategory, setActiveCategory] = useState<CategoryKey>('memes')
   const [intelTab, setIntelTab] = useState<'bundle' | 'smart' | 'holders'>('bundle')
   const [loading, setLoading] = useState(false)
@@ -256,8 +248,6 @@ export function CheckTab({
   const [actionBanner, setActionBanner] = useState<string | null>(null)
   const [copiedCa, setCopiedCa] = useState(false)
   const [chartRange, setChartRange] = useState<'24h' | '7d'>('24h')
-  const [txSignature, setTxSignature] = useState<string | null>(null)
-  const [signing, setSigning] = useState(false)
 
   const checkClipboard = useCallback(async () => {
     try {
@@ -270,8 +260,11 @@ export function CheckTab({
   }, [])
 
   const loadFeatured = useCallback(async () => {
+    const request = ++discoveryRequest.current
+    setDiscoveryStatus('loading')
     try {
       const res = await fetchFeaturedDiscovery()
+      if (request !== discoveryRequest.current) return
       if (res.categories) {
         setCatItems({
           memes: res.categories.trendingMemes,
@@ -286,11 +279,11 @@ export function CheckTab({
         })
       }
       setCatPage({ memes: 1, rwa: 1, vetted: 1 })
-      if (res.hasMore) {
-        setCatHasMore(res.hasMore)
-      }
+      setCatHasMore(res.hasMore ?? { memes: false, rwa: false, vetted: false })
+      setDiscoveryStatus('ready')
     } catch {
-      // keep existing items on transient failure
+      // Keep previously loaded items, but let the user see the failure and retry.
+      if (request === discoveryRequest.current) setDiscoveryStatus('error')
     }
   }, [])
 
@@ -301,26 +294,33 @@ export function CheckTab({
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void checkClipboard()
     })
-    return () => sub.remove()
+    return () => {
+      sub.remove()
+      discoveryRequest.current += 1
+      inspectRequest.current += 1
+    }
   }, [checkClipboard, loadFeatured])
 
   useEffect(() => {
     if (homeNonce > 0) {
+      inspectRequest.current += 1
+      setLoading(false)
       setResult(null)
       setError(null)
       setActionBanner(null)
-      setTxSignature(null)
       setCopiedCa(false)
       setInput('')
     }
   }, [homeNonce])
 
   const handleLoadMore = async () => {
-    if (loadingMore || !catHasMore[activeCategory]) return
+    if (loadingMore || discoveryStatus === 'loading' || !catHasMore[activeCategory]) return
+    const request = discoveryRequest.current
     const nextPage = catPage[activeCategory] + 1
     setLoadingMore(true)
     try {
       const res = await fetchDiscoverPage(activeCategory, nextPage)
+      if (request !== discoveryRequest.current) return
       setCatItems((prev) => {
         const existing = prev[activeCategory]
         const seen = new Set(existing.map((x) => x.query))
@@ -339,17 +339,19 @@ export function CheckTab({
   const runInspect = useCallback(async (queryText: string) => {
     const clean = queryText.trim()
     if (!clean) return
+    const request = ++inspectRequest.current
     setInput(clean)
+    setResult((current) => (current?.token.address === clean ? current : null))
     setLoading(true)
     setError(null)
     setActionBanner(null)
-    setTxSignature(null)
     setCopiedCa(false)
     try {
       const data = await inspectToken(clean)
+      if (request !== inspectRequest.current) return
       setResult(data)
-      void saveInspectResult(data)
-      const nextHistory = await recordRecentChecked({
+      void saveInspectResult(data).catch(() => undefined)
+      void recordRecentChecked({
         address: data.token.address,
         symbol: data.token.symbol,
         name: data.token.name,
@@ -359,16 +361,19 @@ export function CheckTab({
         priceUsd: data.token.priceUsd,
         checkedAt: data.fetchedAt,
       })
-      setRecentChecked(nextHistory)
-      if (data.assessment.hapticWarning) {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
-      } else {
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-      }
+        .then((history) => {
+          if (request === inspectRequest.current) setRecentChecked(history)
+        })
+        .catch(() => undefined)
+      const haptic = data.assessment.hapticWarning
+        ? Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
+        : Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+      void haptic.catch(() => undefined)
     } catch (err) {
-      // No network (or upstream down): fall back to the last saved card for
-      // this token and say plainly that it is stale.
+      if (request !== inspectRequest.current) return
+      // Do not let a slow cache read overwrite a newer inspection.
       const cached = await loadInspectResult(clean)
+      if (request !== inspectRequest.current) return
       if (cached) {
         setResult(cached.payload)
         setError(null)
@@ -378,7 +383,7 @@ export function CheckTab({
       }
       reportError('inspect_failed', err)
     } finally {
-      setLoading(false)
+      if (request === inspectRequest.current) setLoading(false)
     }
   }, [])
 
@@ -420,9 +425,11 @@ export function CheckTab({
       result.token.name,
       `CA: ${result.token.address}`,
     ]
-    if (result.security.transferFeeBps)
-      lines.push(`Transfer fee: ${result.security.transferFeeBps / 100}%`)
+    if (result.security.transferFeeBps) lines.push(`Transfer fee: ${result.security.transferFeeBps / 100}%`)
     if (result.security.sellable === false) lines.push('SELL ROUTE: none found (honeypot risk)')
+    else if (result.assessment.mode === 'LONG_TAIL_SAFETY' && result.security.sellable == null) {
+      lines.push('SELL ROUTE: not verified')
+    }
     const top = a.reasons.slice(0, 3)
     if (top.length > 0) lines.push('', ...top.map((r) => `• ${r}`))
     lines.push('', `Open in TapCheck: tapcheck://t/${result.token.address}`)
@@ -486,37 +493,12 @@ export function CheckTab({
       msg = `Added LP-Drain Alert (> 20% drop) for ${result.token.symbol} in Radar.`
     }
 
-    await onAddRadarRule(rule)
-    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-    setActionBanner(msg)
-  }
-
-  const handleSwapOrVerify = async () => {
-    if (!result) return
-    setActionBanner(null)
-    setTxSignature(null)
-    if (!isDevnet) {
-      await WebBrowser.openBrowserAsync(
-        `https://jup.ag/swap/SOL-${encodeURIComponent(result.token.address)}`,
-      )
-      return
-    }
-
-    setSigning(true)
-    try {
-      if (!account) {
-        await connect()
-      }
-      const memoText = `TapCheck Verified: ${result.token.symbol} (${result.token.address.slice(0, 8)}) | Mode ${result.assessment.mode} | Score ${result.assessment.score}/100`
-      const sig = await sendTransactions([getAddMemoInstruction({ memo: memoText })])
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-      setTxSignature(sig)
-      setActionBanner(`Devnet Proof Signed! Tap to view Tx ${sig.slice(0, 12)}... on Solscan`)
-    } catch (err) {
-      setActionBanner(err instanceof Error ? err.message : 'Wallet signing cancelled')
-    } finally {
-      setSigning(false)
-    }
+    const status = await onAddRadarRule(rule)
+    const feedback = status === 'added' ? msg : t(`radar.add.${status}`)
+    setActionBanner(feedback)
+    await Haptics.notificationAsync(
+      status === 'added' ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning,
+    )
   }
 
   const verdictColor =
@@ -556,7 +538,7 @@ export function CheckTab({
 
   return (
     <ScrollView
-      contentContainerStyle={styles.scroll}
+      contentContainerStyle={workspaceStyles.scroll}
       keyboardShouldPersistTaps="handled"
       refreshControl={
         <RefreshControl
@@ -567,74 +549,15 @@ export function CheckTab({
       }
     >
       {!result ? (
-        <View style={styles.hero}>
-          <View style={styles.heroGlow} pointerEvents="none" />
-          <Text style={styles.heroKicker}>PRE-TRADE SAFETY</Text>
-          <Text style={styles.heroTitle}>{t('check.heroTitle')}</Text>
-          <Text style={styles.heroSub}>{t('check.heroBody')}</Text>
-
-          <View style={styles.searchBox}>
-            <Search size={16} color={theme.textDisabled} strokeWidth={2.4} />
-            <TextInput
-              testID="check-input"
-              placeholder={t('check.placeholder')}
-              placeholderTextColor={theme.textMuted}
-              value={input}
-              onChangeText={setInput}
-              onSubmitEditing={() => void runInspect(input)}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.searchInput}
-            />
-            <Pressable
-              testID="check-submit"
-              style={({ pressed }) => [styles.checkBtn, pressed && { opacity: 0.85 }]}
-              onPress={() => void runInspect(input)}
-              accessibilityRole="button"
-              accessibilityLabel="Run safety check"
-            >
-              <Text style={styles.checkBtnText}>Check</Text>
-              <ArrowRight size={14} color={theme.inkOnAccent} strokeWidth={2.8} />
-            </Pressable>
-          </View>
-
-          {clipboardCandidate && clipboardCandidate !== input ? (
-            <Pressable
-              style={styles.clipboardCallout}
-              accessibilityRole="button"
-              accessibilityLabel="Inspect the address found on the clipboard"
-              onPress={() => void runInspect(clipboardCandidate)}
-            >
-              <ClipboardPaste size={14} color={theme.emerald} strokeWidth={2.4} />
-              <Text style={styles.clipboardText} numberOfLines={1}>
-                Clipboard: {clipboardCandidate.slice(0, 16)}… — tap to inspect
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-
-      {!result ? (
-        <View style={styles.quickGrid}>
-          {PRESETS.map((p) => (
-            <Pressable
-              key={p.value}
-              style={({ pressed }) => [styles.quickCard, pressed && { opacity: 0.85 }]}
-              onPress={() => void runInspect(p.value)}
-              accessibilityRole="button"
-              accessibilityLabel={`Quick check ${p.label}`}
-            >
-              <View style={styles.quickTop}>
-                <TagPill label={p.tag} tone={p.tone} />
-                <ChevronRight size={13} color={theme.textDisabled} strokeWidth={2.4} />
-              </View>
-              <Text style={styles.quickSymbol}>{p.label}</Text>
-              <Text style={styles.quickHint} numberOfLines={1}>
-                {p.hint}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <CheckStart
+          input={input}
+          clipboardCandidate={clipboardCandidate}
+          busy={loading}
+          error={error}
+          examples={PRESETS}
+          onChange={setInput}
+          onInspect={(query) => void runInspect(query)}
+        />
       ) : null}
 
       {recentChecked.length > 0 && !result ? (
@@ -665,12 +588,7 @@ export function CheckTab({
                 accessibilityRole="button"
                 accessibilityLabel={`Re-check ${rc.symbol}, score ${rc.score}`}
               >
-                <View
-                  style={[
-                    styles.scoreBox,
-                    { backgroundColor: rcColors.bg, borderColor: rcColors.border },
-                  ]}
-                >
+                <View style={[styles.scoreBox, { backgroundColor: rcColors.bg, borderColor: rcColors.border }]}>
                   <Text style={[styles.scoreNum, { color: rcColors.fg }]}>{rc.score}</Text>
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
@@ -699,7 +617,7 @@ export function CheckTab({
         </View>
       ) : null}
 
-      {error ? (
+      {error && result ? (
         <View style={[styles.card, { borderColor: theme.red }]}>
           <Text style={[styles.cardTitle, { color: theme.red }]}>Inspect Notice</Text>
           <Text style={styles.bodyText}>{error}</Text>
@@ -707,7 +625,8 @@ export function CheckTab({
       ) : null}
 
       {result && !loading ? (
-        <View style={styles.card}>
+        <View style={styles.report}>
+          <PageHeading eyebrow="Inspection" title="Asset report" />
           <View style={styles.cardTopBar}>
             <Pressable
               style={styles.backChip}
@@ -763,13 +682,32 @@ export function CheckTab({
               <Text style={styles.priceText}>{formatUsd(result.token.priceUsd)}</Text>
               {result.token.priceChange24hPct !== null ? (
                 <Text
-                  style={[
-                    styles.changeTag,
-                    { color: result.token.priceChange24hPct >= 0 ? theme.emerald : theme.red },
-                  ]}
+                  style={[styles.changeTag, { color: result.token.priceChange24hPct >= 0 ? theme.emerald : theme.red }]}
                 >
                   {result.token.priceChange24hPct >= 0 ? '▲' : '▼'}{' '}
                   {Math.abs(result.token.priceChange24hPct).toFixed(2)}%
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          <View
+            testID="verdict-banner"
+            style={[styles.verdictBanner, { backgroundColor: verdictBg, borderColor: verdictColor }]}
+          >
+            <ScoreRing value={result.assessment.score} tone={verdictTone} size={52} thickness={4} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.verdictLabel, { color: verdictColor }]}>
+                {verdictText(result.assessment.verdict)}
+              </Text>
+              <Text style={styles.verdictSub}>
+                {result.assessment.mode === 'RWA_FAIR_PRICE'
+                  ? 'Issuer authority and fair-price model'
+                  : `${assetClassTag(result.assessment.assetClass, result.assessment.categoryLabel).label} safety and bundle model`}
+              </Text>
+              {result.assessment.mode === 'LONG_TAIL_SAFETY' && result.security.sellable == null ? (
+                <Text testID="sell-route-unverified" style={[styles.verdictSub, { color: theme.amber }]}>
+                  Sell route not verified. This score does not confirm that you can sell.
                 </Text>
               ) : null}
             </View>
@@ -791,8 +729,7 @@ export function CheckTab({
                   style={[
                     styles.marketValue,
                     {
-                      color:
-                        (result.market.change1hPct ?? 0) >= 0 ? theme.emerald : theme.red,
+                      color: (result.market.change1hPct ?? 0) >= 0 ? theme.emerald : theme.red,
                     },
                   ]}
                 >
@@ -804,9 +741,7 @@ export function CheckTab({
               <View style={styles.marketCell}>
                 <Text style={styles.marketLabel}>FROM ATH</Text>
                 <Text style={[styles.marketValue, { color: theme.red }]}>
-                  {result.market.athChangePct === null
-                    ? 'N/A'
-                    : `${result.market.athChangePct.toFixed(1)}%`}
+                  {result.market.athChangePct === null ? 'N/A' : `${result.market.athChangePct.toFixed(1)}%`}
                 </Text>
                 {result.market.athUsd !== null ? (
                   <Text style={styles.marketSub}>ATH {formatUsd(result.market.athUsd)}</Text>
@@ -841,9 +776,7 @@ export function CheckTab({
               accessibilityRole="button"
               accessibilityLabel="Open on Solscan"
               onPress={() =>
-                void WebBrowser.openBrowserAsync(
-                  `https://solscan.io/token/${encodeURIComponent(result.token.address)}`,
-                )
+                void WebBrowser.openBrowserAsync(`https://solscan.io/token/${encodeURIComponent(result.token.address)}`)
               }
             >
               <Text style={styles.utilityBtnText}>Solscan ↗</Text>
@@ -860,20 +793,6 @@ export function CheckTab({
             >
               <Text style={styles.utilityBtnText}>DexScreener ↗</Text>
             </Pressable>
-          </View>
-
-          <View testID="verdict-banner" style={[styles.verdictBanner, { backgroundColor: verdictBg, borderColor: verdictColor }]}>
-            <ScoreRing value={result.assessment.score} tone={verdictTone} size={44} thickness={3.5} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.verdictLabel, { color: verdictColor }]}>
-                {verdictText(result.assessment.verdict)}
-              </Text>
-              <Text style={styles.verdictSub}>
-                {result.assessment.mode === 'RWA_FAIR_PRICE'
-                  ? 'Issuer authority · fair-price model · TapCheck'
-                  : `${assetClassTag(result.assessment.assetClass, result.assessment.categoryLabel).label} safety & bundle model · TapCheck`}
-              </Text>
-            </View>
           </View>
 
           {result.rwa ? (
@@ -984,13 +903,7 @@ export function CheckTab({
                     ? `OK${result.security.sellPriceImpactPct !== null && result.security.sellPriceImpactPct !== undefined ? ` · ${result.security.sellPriceImpactPct}%` : ''}`
                     : 'NO ROUTE'
               }
-              tone={
-                result.security.sellable === false
-                  ? 'bad'
-                  : result.security.sellable
-                    ? 'good'
-                    : 'neutral'
-              }
+              tone={result.security.sellable === false ? 'bad' : result.security.sellable ? 'good' : 'neutral'}
             />
             <MetricCell
               label="Token Program"
@@ -1019,27 +932,15 @@ export function CheckTab({
             />
             <MetricCell
               label="Top-10 Holders"
-              value={
-                result.security.top10HolderPct !== null
-                  ? `${result.security.top10HolderPct.toFixed(1)}%`
-                  : 'N/A'
-              }
+              value={result.security.top10HolderPct !== null ? `${result.security.top10HolderPct.toFixed(1)}%` : 'N/A'}
               tone={(result.security.top10HolderPct ?? 0) > 50 ? 'bad' : 'neutral'}
             />
             <MetricCell
               label="GT Score"
-              value={
-                result.security.gtScore !== null
-                  ? `${Math.round(result.security.gtScore)}/100`
-                  : 'N/A'
-              }
+              value={result.security.gtScore !== null ? `${Math.round(result.security.gtScore)}/100` : 'N/A'}
               tone={(result.security.gtScore ?? 100) < 40 ? 'bad' : 'good'}
             />
-            <MetricCell
-              label="Total Reserve"
-              value={formatUsd(result.security.totalReserveUsd)}
-              tone="neutral"
-            />
+            <MetricCell label="Total Reserve" value={formatUsd(result.security.totalReserveUsd)} tone="neutral" />
           </View>
 
           {(() => {
@@ -1076,9 +977,7 @@ export function CheckTab({
             />
             <SparklineChart
               points={
-                chartRange === '7d' && result.chart7d && result.chart7d.length > 1
-                  ? result.chart7d
-                  : result.chart24h
+                chartRange === '7d' && result.chart7d && result.chart7d.length > 1 ? result.chart7d : result.chart24h
               }
               positive={(result.token.priceChange24hPct ?? 0) >= 0}
               label={chartRange === '7d' ? '7D Price Trend' : '24H Price Trend'}
@@ -1186,11 +1085,7 @@ export function CheckTab({
                             : 'EXITED 100%')
                       const statusTone: BadgeTone =
                         w.statusTone ??
-                        (w.status === 'HOLDING'
-                          ? 'emerald'
-                          : w.status === 'PARTIAL'
-                            ? 'amber'
-                            : 'neutral')
+                        (w.status === 'HOLDING' ? 'emerald' : w.status === 'PARTIAL' ? 'amber' : 'neutral')
                       return (
                         <Pressable
                           key={w.address}
@@ -1231,8 +1126,8 @@ export function CheckTab({
 
                           <View style={styles.walletRowBottom}>
                             <Text style={styles.muted}>
-                              Bought {formatUsd(w.totalBuyUsd)} ({w.buyCount}B) • Sold{' '}
-                              {formatUsd(w.totalSellUsd)} ({w.sellCount}S)
+                              Bought {formatUsd(w.totalBuyUsd)} ({w.buyCount}B) • Sold {formatUsd(w.totalSellUsd)} (
+                              {w.sellCount}S)
                             </Text>
                             <Text style={styles.inspectLink}>Inspect →</Text>
                           </View>
@@ -1283,9 +1178,7 @@ export function CheckTab({
                                 <TagPill key={`${b.code}-${bi}`} label={b.label} tone={b.tone} />
                               ))}
                             </View>
-                            {canInspect ? (
-                              <Text style={styles.inspectLink}>Inspect →</Text>
-                            ) : null}
+                            {canInspect ? <Text style={styles.inspectLink}>Inspect →</Text> : null}
                           </View>
                         </Pressable>
                       )
@@ -1313,9 +1206,7 @@ export function CheckTab({
                 accessibilityLabel={result.rwa ? 'Alert when spread is 0.5% or less' : 'Alert when liquidity drops 20%'}
                 onPress={() => void handleQuickAlert(result.rwa ? 'spread' : 'lp')}
               >
-                <Text style={styles.utilityBtnText}>
-                  {result.rwa ? '+ Spread <= 0.5%' : '+ LP Drop 20%'}
-                </Text>
+                <Text style={styles.utilityBtnText}>{result.rwa ? '+ Spread <= 0.5%' : '+ LP Drop 20%'}</Text>
               </Pressable>
               <Pressable
                 style={styles.utilityBtn}
@@ -1336,39 +1227,10 @@ export function CheckTab({
             </View>
           </View>
 
-          <Pressable
-            style={styles.primaryBtn}
-            disabled={signing}
-            accessibilityRole="button"
-            accessibilityLabel={result?.rwa ? 'Verify the fair-price check on-chain' : 'Sign the on-chain verify memo'}
-            onPress={() => void handleSwapOrVerify()}
-          >
-            <Text style={styles.primaryBtnText}>
-              {signing
-                ? 'Signing...'
-                : isDevnet
-                  ? 'Sign Verified Devnet Proof (MWA)'
-                  : 'Open Jupiter Swap ↗ (in-app browser)'}
-            </Text>
-          </Pressable>
-
           {actionBanner ? (
-            <Pressable
-              disabled={!txSignature}
-              accessibilityRole="button"
-              accessibilityLabel="Open the signed transaction on Solscan"
-              onPress={() => {
-                if (txSignature) {
-                  void WebBrowser.openBrowserAsync(
-                    `https://solscan.io/tx/${encodeURIComponent(txSignature)}?cluster=devnet`,
-                  )
-                }
-              }}
-            >
-              <Text style={[styles.actionBanner, txSignature && styles.underline]}>
-                {actionBanner}
-              </Text>
-            </Pressable>
+            <Text style={styles.actionBanner} accessibilityLiveRegion="polite">
+              {actionBanner}
+            </Text>
           ) : null}
 
           <Text style={styles.disclaimer}>{result.assessment.disclaimer}</Text>
@@ -1377,17 +1239,27 @@ export function CheckTab({
       ) : null}
 
       {!result && !loading ? (
-        <View style={styles.card}>
-          <View style={styles.cardTopBar}>
-            <Text style={styles.sectionHeading}>Explore by Category</Text>
-            <Pressable
-              onPress={() => void handleManualRefresh()}
-              accessibilityRole="button"
-              accessibilityLabel="Refresh the discovery feed"
-            >
-              <Text style={styles.backText}>{refreshing ? 'Refreshing...' : '↻ Refresh Feed'}</Text>
-            </Pressable>
-          </View>
+        <View testID="market-discovery" style={styles.discovery}>
+          <SectionHeading
+            title="Market discovery"
+            action={
+              <Pressable
+                testID="discovery-refresh"
+                onPress={() => void handleManualRefresh()}
+                disabled={refreshing}
+                accessibilityRole="button"
+                accessibilityLabel="Refresh the discovery feed"
+                accessibilityState={{ busy: refreshing, disabled: refreshing }}
+                style={({ pressed }) => [styles.discoveryRefresh, pressed && { opacity: 0.7 }]}
+              >
+                {refreshing ? (
+                  <ActivityIndicator size="small" color={theme.accent} />
+                ) : (
+                  <RefreshCw size={17} color={theme.accent} strokeWidth={2.2} />
+                )}
+              </Pressable>
+            }
+          />
 
           <View style={{ marginTop: 10 }}>
             <Segmented
@@ -1409,31 +1281,33 @@ export function CheckTab({
                 : 'Vetted high-GT-score liquid Solana pools — tap to inspect liquidity depth and holder distribution.'}
           </Text>
 
+          {discoveryStatus === 'error' ? (
+            <Text testID="discovery-error" accessibilityRole="alert" style={styles.muted}>
+              {activeCategoryItems.length > 0
+                ? 'Could not refresh. Showing the last loaded results. Tap refresh to retry.'
+                : 'Could not load market discovery. Tap refresh to retry.'}
+            </Text>
+          ) : null}
+
           {activeCategoryItems.length === 0 ? (
-            <View>
-              <Text style={styles.muted}>Loading top 10 live category feed from CoinGecko…</Text>
-              <View style={{ marginTop: 10 }}>
-                <SkeletonRow />
+            discoveryStatus === 'loading' ? (
+              <View testID="discovery-loading">
+                <Text style={styles.muted}>Loading market discovery...</Text>
                 <SkeletonRow />
                 <SkeletonRow />
                 <SkeletonRow />
               </View>
-            </View>
+            ) : discoveryStatus === 'ready' ? (
+              <Text testID="discovery-empty" style={styles.muted}>
+                No assets were returned in this category.
+              </Text>
+            ) : null
           ) : (
             <>
               {activeCategoryItems.map((item, idx) => {
                 const itemTone: BadgeTone =
-                  item.kind === 'RWA'
-                    ? 'purple'
-                    : item.kind === 'TRENDING_MEME'
-                      ? 'amber'
-                      : 'emerald'
-                const itemTagLabel =
-                  item.kind === 'RWA'
-                    ? 'RWA'
-                    : item.kind === 'TRENDING_MEME'
-                      ? 'MEME'
-                      : 'VETTED'
+                  item.kind === 'RWA' ? 'purple' : item.kind === 'TRENDING_MEME' ? 'amber' : 'emerald'
+                const itemTagLabel = item.kind === 'RWA' ? 'RWA' : item.kind === 'TRENDING_MEME' ? 'MEME' : 'VETTED'
                 return (
                   <TokenRow
                     key={`${item.query}-${idx}`}
@@ -1491,123 +1365,19 @@ function MetricCell({
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, gap: 12, paddingBottom: 32 },
-  hero: {
-    backgroundColor: theme.surface,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 22,
-    padding: 16,
-    overflow: 'hidden',
-  },
-  heroGlow: {
-    position: 'absolute',
-    top: -70,
-    right: -50,
-    width: 190,
-    height: 190,
-    borderRadius: 95,
-    backgroundColor: 'rgba(61,220,151,0.10)',
-  },
-  heroKicker: {
-    color: theme.emerald,
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 1.4,
-  },
-  heroTitle: {
-    color: theme.text,
-    fontSize: 21,
-    fontWeight: '900',
-    letterSpacing: -0.4,
-    marginTop: 5,
-  },
-  heroSub: { color: theme.textMuted, fontSize: 11.5, marginTop: 4, lineHeight: 16 },
-  searchBox: {
-    flexDirection: 'row',
+  report: { gap: 14 },
+  discovery: { ...workspaceStyles.panel, gap: 8 },
+  discoveryRefresh: {
+    width: 44,
+    height: 44,
+    flexShrink: 0,
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: theme.bgSoft,
-    borderColor: theme.borderStrong,
-    borderWidth: 1,
-    borderRadius: 14,
-    paddingLeft: 12,
-    paddingRight: 5,
-    height: 48,
-    marginTop: 14,
-  },
-  searchInput: {
-    flex: 1,
-    color: theme.text,
-    fontSize: 13.5,
-    paddingVertical: 0,
-    backgroundColor: 'transparent',
-  },
-  checkBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: theme.emerald,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    height: 38,
-  },
-  checkBtnText: { color: theme.inkOnAccent, fontWeight: '800', fontSize: 13 },
-  clipboardCallout: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    marginTop: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: theme.emeraldBg,
-    borderWidth: 1,
-    borderColor: theme.emeraldBorder,
-  },
-  searchRow: { flexDirection: 'row', gap: 8 },
-  input: {
-    flex: 1,
-    backgroundColor: theme.surface,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    color: theme.text,
-    fontSize: 14,
-  },
-  goBtn: {
-    backgroundColor: theme.emerald,
-    borderRadius: 12,
-    paddingHorizontal: 16,
     justifyContent: 'center',
-  },
-  goBtnText: { color: '#06100C', fontWeight: '700', fontSize: 14 },
-  clipboardPill: {
-    backgroundColor: theme.emeraldBg,
-    borderColor: theme.emerald,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-  },
-  clipboardText: { color: theme.emerald, fontSize: 12, fontWeight: '600', textAlign: 'center' },
-  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  quickCard: {
-    flexBasis: '47%',
-    flexGrow: 1,
-    backgroundColor: theme.surface,
+    borderRadius: 11,
+    backgroundColor: theme.bgSoft,
     borderColor: theme.border,
     borderWidth: 1,
-    borderRadius: 16,
-    paddingVertical: 11,
-    paddingHorizontal: 12,
-    gap: 5,
   },
-  quickTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  quickSymbol: { color: theme.text, fontSize: 15, fontWeight: '800', letterSpacing: -0.2 },
-  quickHint: { color: theme.textDisabled, fontSize: 10, fontWeight: '600' },
   recentCard: {
     backgroundColor: theme.surface,
     borderColor: theme.border,

@@ -1,45 +1,83 @@
 import * as Haptics from 'expo-haptics'
-import React, { useCallback, useEffect, useState } from 'react'
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native'
-import { theme } from '@/constants/theme'
+import { ArrowUpRight, BellRing, Radar, Trash2 } from 'lucide-react-native'
+import { useCallback, useEffect, useState } from 'react'
+import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { Pill } from '@/components/ui/pill'
-import { BellRing, Radar, Trash2 } from 'lucide-react-native'
-import {
-  runRadarCheck,
-  type RadarCheckResult,
-  type RadarRule,
-} from '@/services/tapcheck-api'
+import { Segmented } from '@/components/ui/segmented'
+import { PageHeading, SectionHeading, WorkspaceButton, workspaceStyles } from '@/components/ui/workspace-ui'
+import { theme } from '@/constants/theme'
+import { runRadarCheck, type RadarCheckResult, type RadarRule } from '@/services/tapcheck-api'
 import {
   clearAlertLog,
   ensureRadarNotificationPermission,
+  hasRadarNotificationPermission,
   loadAlertLog,
   notifyRadarTriggers,
   type RadarAlertLogEntry,
 } from '@/services/radar-notifications'
 import { registerRadarBackgroundTask } from '@/services/radar-task'
+import { isRadarPushConfigured, type PushSyncResult } from '@/services/push-register'
 
 interface RadarTabProps {
   rules: RadarRule[]
   hasSgt: boolean
   refreshNonce: number
   onRemoveRule: (ruleId: string) => Promise<void>
+  onFindAsset: () => void
+  pushResult: PushSyncResult | null
+  onRefreshPush: () => Promise<void>
 }
 
-export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTabProps) {
+type RadarView = 'watchlist' | 'activity'
+
+function ruleLabel(rule: RadarRule): string {
+  switch (rule.type) {
+    case 'LP_DROP_PCT':
+      return `Liquidity drop: ${rule.threshold}%`
+    case 'RWA_SPREAD_BELOW':
+      return `Spread at or below ${rule.threshold}%`
+    case 'PRICE_BELOW':
+      return 'Price dip'
+    case 'PRICE_ABOVE':
+      return 'Price rise'
+    default:
+      return 'Watch rule'
+  }
+}
+
+function pushDeliveryText(ruleCount: number, result: PushSyncResult | null): string {
+  if (!isRadarPushConfigured()) return 'Closed-app push alerts are unavailable in this build.'
+  if (ruleCount === 0) return 'Add a watcher to register for closed-app alerts.'
+  if (!result) return 'Checking closed-app push registration...'
+  if (result.ok)
+    return result.registered
+      ? 'Registered for closed-app alerts. Delivery requires the server schedule.'
+      : 'No watchers are registered for closed-app alerts.'
+  if (result.reason === 'no_permission') return 'Allow device notifications to register for closed-app alerts.'
+  if (result.reason === 'server_unavailable') return 'The server is not ready for closed-app alerts.'
+  return 'Could not register for closed-app alerts. Retry when connected.'
+}
+
+export function RadarTab({
+  rules,
+  hasSgt,
+  refreshNonce,
+  onRemoveRule,
+  onFindAsset,
+  pushResult,
+  onRefreshPush,
+}: RadarTabProps) {
+  const [view, setView] = useState<RadarView>('watchlist')
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, RadarCheckResult>>({})
   const [lastChecked, setLastChecked] = useState<string | null>(null)
   const [alertLog, setAlertLog] = useState<RadarAlertLogEntry[]>([])
-  const [autoCheckOn, setAutoCheckOn] = useState(false)
+  const [foregroundChecksOn, setForegroundChecksOn] = useState(false)
+  const [notificationState, setNotificationState] = useState<'unknown' | 'allowed' | 'off' | 'error'>('unknown')
+  const [requestingPermission, setRequestingPermission] = useState(false)
+  const onWeb = Platform.OS === 'web'
+  const limit = hasSgt ? 25 : 5
 
   const handleScanNow = useCallback(async () => {
     if (rules.length === 0) return
@@ -57,8 +95,6 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
       setLastChecked(res.checkedAt)
       if (anyTriggered) {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
-        // Fire a local notification + append to the on-device alert log
-        // (30-minute cooldown per rule, so a stuck rule can't spam the user).
         await notifyRadarTriggers(res.results)
         setAlertLog(await loadAlertLog())
       } else {
@@ -72,23 +108,32 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
   }, [rules])
 
   useEffect(() => {
-    if (refreshNonce > 0 && rules.length > 0) {
-      void handleScanNow()
-    }
+    if (refreshNonce > 0 && rules.length > 0) void handleScanNow()
   }, [handleScanNow, refreshNonce, rules.length])
 
   useEffect(() => {
     void (async () => {
       setAlertLog(await loadAlertLog())
-      setAutoCheckOn(await registerRadarBackgroundTask())
+      setForegroundChecksOn(await registerRadarBackgroundTask())
     })()
+    void hasRadarNotificationPermission().then(
+      (granted) => setNotificationState(granted ? 'allowed' : 'off'),
+      () => setNotificationState('error'),
+    )
   }, [])
 
   const handleEnableAlerts = useCallback(async () => {
-    const granted = await ensureRadarNotificationPermission()
-    if (granted) await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-    setAutoCheckOn(await registerRadarBackgroundTask())
-  }, [])
+    setRequestingPermission(true)
+    try {
+      const granted = await ensureRadarNotificationPermission()
+      setNotificationState(granted ? 'allowed' : 'off')
+      if (granted) await onRefreshPush()
+    } catch {
+      setNotificationState('error')
+    } finally {
+      setRequestingPermission(false)
+    }
+  }, [onRefreshPush])
 
   const handleClearLog = useCallback(async () => {
     await clearAlertLog()
@@ -97,302 +142,178 @@ export function RadarTab({ rules, hasSgt, refreshNonce, onRemoveRule }: RadarTab
 
   return (
     <ScrollView
-      contentContainerStyle={styles.scroll}
+      contentContainerStyle={workspaceStyles.scroll}
       refreshControl={
-        <RefreshControl
-          refreshing={checking}
-          onRefresh={() => void handleScanNow()}
-          tintColor={theme.emerald}
-        />
+        <RefreshControl refreshing={checking} onRefresh={() => void handleScanNow()} tintColor={theme.accent} />
       }
     >
-      <View style={styles.hero}>
-        <View style={styles.heroGlow} pointerEvents="none" />
-        <View style={styles.heroTop}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.heroKicker}>LIVE WATCHERS</Text>
-            <Text style={styles.heroTitle}>
-              {rules.length}
-              <Text style={styles.heroTitleMuted}> / {hasSgt ? '25' : '5'}</Text>
-            </Text>
-          </View>
-          <Pill label={hasSgt ? 'SGT VERIFIED' : 'STANDARD'} tone={hasSgt ? 'emerald' : 'neutral'} />
+      <PageHeading
+        eyebrow="Monitoring"
+        title="Radar"
+        description="Track price moves, liquidity drops, and RWA spreads."
+        icon={<Radar size={21} color={theme.accent} />}
+      />
+      <View style={workspaceStyles.panel}>
+        <SectionHeading
+          title={`${rules.length} of ${limit} watchers`}
+          action={<Pill label={hasSgt ? 'SGT' : 'Standard'} tone={hasSgt ? 'emerald' : 'neutral'} />}
+        />
+        <View style={styles.usage} accessible={false}>
+          <View style={[styles.usageFill, { width: `${Math.min(100, (rules.length / limit) * 100)}%` }]} />
         </View>
-        <Text style={styles.heroSub}>
-          {hasSgt
-            ? 'Seeker Genesis Token verified — up to 25 watchers'
-            : 'Standard tier · up to 5 watchers, SGT unlocks 25'}
-        </Text>
-
-        <View style={styles.statusRow}>
-          <View
-            style={[styles.statusDot, { backgroundColor: autoCheckOn ? theme.emerald : theme.amber }]}
-          />
-          <Text style={styles.statusText}>
-            {autoCheckOn
-              ? 'Auto-check on · every ~15 min in the background'
-              : 'Auto-check off · notification permission not granted'}
+        <WorkspaceButton
+          label={checking ? 'Checking watchers...' : 'Run live check'}
+          accessibilityLabel="Run live radar check now"
+          disabled={checking || rules.length === 0}
+          onPress={() => void handleScanNow()}
+        />
+        {lastChecked ? (
+          <Text style={workspaceStyles.body}>Last checked {new Date(lastChecked).toLocaleTimeString()}</Text>
+        ) : null}
+        {error ? (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
           </Text>
-        </View>
-
-        {!autoCheckOn ? (
-          <Pressable
-            style={styles.enableBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Enable radar notifications"
-            onPress={() => void handleEnableAlerts()}
-          >
-            <BellRing size={13} color={theme.emerald} strokeWidth={2.4} />
-            <Text style={styles.enableBtnText}>Enable radar notifications</Text>
-          </Pressable>
         ) : null}
       </View>
 
-      <Pressable
-        style={[styles.scanBtn, rules.length === 0 && { opacity: 0.45 }]}
-        disabled={checking || rules.length === 0}
-        onPress={() => void handleScanNow()}
-        accessibilityRole="button"
-        accessibilityLabel="Run live radar check now"
-      >
-        {checking ? (
-          <ActivityIndicator color={theme.inkOnAccent} />
+      <Segmented<RadarView>
+        items={[
+          { key: 'watchlist', label: 'Watchlist' },
+          { key: 'activity', label: 'Alert activity' },
+        ]}
+        value={view}
+        onChange={setView}
+      />
+      {view === 'watchlist' ? (
+        rules.length === 0 ? (
+          <View style={workspaceStyles.panel}>
+            <SectionHeading
+              title="No watchers yet"
+              detail="Scan an asset in Check, then add a price, liquidity, or spread alert from its report."
+            />
+            <WorkspaceButton
+              label="Find an asset"
+              quiet
+              onPress={onFindAsset}
+              icon={<ArrowUpRight size={17} color={theme.accent} />}
+            />
+          </View>
         ) : (
-          <>
-            <Radar size={15} color={theme.inkOnAccent} strokeWidth={2.6} />
-            <Text style={styles.scanBtnText}>Run live check</Text>
-          </>
-        )}
-      </Pressable>
-
-      {lastChecked ? (
-        <Text style={styles.muted}>Last checked {new Date(lastChecked).toLocaleTimeString()}</Text>
-      ) : null}
-
-      {error ? (
-        <View style={[styles.card, { borderColor: theme.red }]}>
-          <Text style={{ color: theme.red, fontWeight: '700' }}>{error}</Text>
-        </View>
-      ) : null}
-
-      {rules.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <View style={styles.emptyIcon}>
-            <Radar size={20} color={theme.emerald} strokeWidth={2.2} />
-          </View>
-          <Text style={styles.emptyTitle}>No active watchers yet</Text>
-          <Text style={styles.emptyBody}>
-            Inspect any token on the Check tab, then tap “Watch LP alert” or “Alert ≤ 0.5% spread”
-            to arm a watcher here.
-          </Text>
-        </View>
-      ) : (
-        rules.map((rule) => {
-          const check = results[rule.id]
-          const triggered = check?.triggered ?? false
-          const label =
-            rule.type === 'LP_DROP_PCT'
-              ? 'LP drop'
-              : rule.type === 'RWA_SPREAD_BELOW'
-                ? 'RWA spread'
-                : rule.type === 'PRICE_BELOW'
-                  ? 'Dip'
-                  : rule.type === 'PRICE_ABOVE'
-                    ? 'Pump'
-                    : 'Rule'
-          // Price rules store an absolute target, so the number belongs in the
-          // status message, not the pill; percent rules read fine inline.
-          const pillText =
-            rule.type === 'LP_DROP_PCT'
-              ? `LP ${rule.threshold}%`
-              : rule.type === 'RWA_SPREAD_BELOW'
-                ? `spread ≤ ${rule.threshold}%`
-                : label
-          return (
-            <View
-              key={rule.id}
-              style={[
-                styles.card,
-                triggered && { borderColor: theme.amberBorder, backgroundColor: theme.amberBg },
-              ]}
-            >
-              <View style={styles.ruleTop}>
-                <View style={styles.ruleLeft}>
-                  <Text style={styles.symbol}>{rule.symbol}</Text>
-                  <Pill label={pillText} tone={triggered ? 'amber' : 'neutral'} />
-                </View>
-                <Pressable
-                  onPress={() => void onRemoveRule(rule.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove ${rule.symbol} watcher`}
-                  style={styles.removeBtn}
-                >
-                  <Trash2 size={13} color={theme.textDisabled} strokeWidth={2.4} />
-                </Pressable>
+          rules.map((rule) => {
+            const check = results[rule.id]
+            return (
+              <View key={rule.id} style={[workspaceStyles.panel, check?.triggered && styles.triggered]}>
+                <SectionHeading
+                  title={rule.symbol}
+                  detail={ruleLabel(rule)}
+                  action={
+                    <Pressable
+                      style={styles.iconButton}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${rule.symbol} watcher`}
+                      onPress={() => void onRemoveRule(rule.id)}
+                    >
+                      <Trash2 size={16} color={theme.textMuted} />
+                    </Pressable>
+                  }
+                />
+                <Text style={check?.triggered ? styles.alert : workspaceStyles.body}>
+                  {check?.message ?? 'Waiting for first check'}
+                </Text>
               </View>
-              {check ? (
-                <View style={styles.ruleStatusRow}>
-                  <View
-                    style={[
-                      styles.statusDot,
-                      { backgroundColor: triggered ? theme.amber : theme.emerald },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.ruleStatus,
-                      { color: triggered ? theme.amber : theme.emerald },
-                    ]}
-                  >
-                    {check.message}
-                  </Text>
-                </View>
-              ) : (
-                <Text style={styles.ruleIdle}>Waiting for first check</Text>
-              )}
-            </View>
-          )
-        })
-      )}
-
-      {alertLog.length > 0 ? (
-        <View style={styles.card}>
-          <View style={styles.ruleTop}>
-            <Text style={styles.emptyTitle}>Alert log ({alertLog.length})</Text>
-            <Pressable
-              onPress={() => void handleClearLog()}
-              accessibilityRole="button"
-              accessibilityLabel="Clear the radar alert log"
-            >
-              <Text style={styles.removeText}>Clear</Text>
-            </Pressable>
-          </View>
+            )
+          })
+        )
+      ) : (
+        <View style={workspaceStyles.panel}>
+          <SectionHeading
+            title="Alert log"
+            detail={alertLog.length === 0 ? 'Triggered alerts will appear here.' : undefined}
+            action={
+              alertLog.length > 0 ? (
+                <Pressable
+                  style={styles.iconButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear the radar alert log"
+                  onPress={() => void handleClearLog()}
+                >
+                  <Trash2 size={16} color={theme.textMuted} />
+                </Pressable>
+              ) : null
+            }
+          />
           {alertLog.slice(0, 6).map((entry) => (
             <View key={`${entry.ruleId}-${entry.firedAt}`} style={styles.logRow}>
-              <Text style={styles.logSymbol}>{entry.symbol}</Text>
-              <Text style={styles.logMsg} numberOfLines={2}>
-                {entry.message}
-              </Text>
-              <Text style={styles.logTime}>
-                {new Date(entry.firedAt).toLocaleTimeString()}
-              </Text>
+              <SectionHeading title={entry.symbol} detail={entry.message} />
+              <Text style={workspaceStyles.body}>{new Date(entry.firedAt).toLocaleTimeString()}</Text>
             </View>
           ))}
         </View>
-      ) : null}
+      )}
 
-      <Text style={styles.attribution}>Data powered by CoinGecko API</Text>
+      <View style={workspaceStyles.panel}>
+        <SectionHeading
+          title="Alert delivery"
+          detail={
+            foregroundChecksOn
+              ? 'Automatic checks run only while TapCheck is active.'
+              : 'Run checks manually in this preview.'
+          }
+        />
+        <Text testID="radar-push-status" style={workspaceStyles.body} accessibilityLiveRegion="polite">
+          {pushDeliveryText(rules.length, pushResult)}
+        </Text>
+        {rules.length > 0 &&
+        pushResult &&
+        !pushResult.ok &&
+        pushResult.reason !== 'no_permission' &&
+        isRadarPushConfigured() ? (
+          <WorkspaceButton label="Retry push registration" quiet onPress={() => void onRefreshPush()} />
+        ) : null}
+        {!onWeb ? (
+          <>
+            <Text style={workspaceStyles.body}>
+              {notificationState === 'allowed'
+                ? 'Device notifications are allowed.'
+                : notificationState === 'unknown'
+                  ? 'Checking notification permission...'
+                  : notificationState === 'error'
+                    ? 'Could not check notification permission.'
+                    : 'Device notifications are off. If no prompt appears, enable them in Android settings.'}
+            </Text>
+            {notificationState !== 'allowed' && notificationState !== 'unknown' ? (
+              <WorkspaceButton
+                label={requestingPermission ? 'Requesting permission...' : 'Enable notifications'}
+                accessibilityLabel="Enable radar notifications"
+                quiet
+                disabled={requestingPermission}
+                icon={<BellRing size={16} color={theme.accent} />}
+                onPress={() => void handleEnableAlerts()}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </View>
+      <Text style={[workspaceStyles.body, styles.attribution]}>Data powered by CoinGecko API</Text>
     </ScrollView>
   )
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, gap: 12, paddingBottom: 32 },
-  hero: {
-    backgroundColor: theme.surface,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 22,
-    padding: 16,
-    overflow: 'hidden',
-  },
-  heroGlow: {
-    position: 'absolute',
-    top: -80,
-    left: -40,
-    width: 190,
-    height: 190,
-    borderRadius: 95,
-    backgroundColor: 'rgba(61,220,151,0.10)',
-  },
-  heroTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
-  heroKicker: { color: theme.emerald, fontSize: 9.5, fontWeight: '800', letterSpacing: 1.4 },
-  heroTitle: {
-    color: theme.text,
-    fontSize: 34,
-    fontWeight: '900',
-    letterSpacing: -1.2,
-    marginTop: 2,
-  },
-  heroTitleMuted: { color: theme.textDisabled, fontSize: 16, fontWeight: '800' },
-  heroSub: { color: theme.textMuted, fontSize: 11.5, marginTop: 2, lineHeight: 16 },
-  ruleLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
-  removeBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.bgSoft,
-  },
-  ruleStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  ruleStatus: { fontSize: 12, fontWeight: '700', flex: 1 },
-  ruleIdle: { color: theme.textDisabled, fontSize: 11.5, fontWeight: '600' },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  title: { color: theme.text, fontSize: 18, fontWeight: '800' },
-  muted: { color: theme.textMuted, fontSize: 12 },
-  scanBtn: {
-    flexDirection: 'row',
-    gap: 7,
-    backgroundColor: theme.emerald,
-    borderRadius: 12,
-    paddingVertical: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  scanBtnText: { color: '#06100C', fontWeight: '800', fontSize: 14 },
-  card: {
-    backgroundColor: theme.surface,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 14,
-    gap: 6,
-  },
-  emptyTitle: { color: theme.text, fontSize: 15, fontWeight: '800' },
-  emptyCard: {
-    backgroundColor: theme.surface,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 18,
-    padding: 18,
-    alignItems: 'center',
-    gap: 8,
-  },
-  emptyIcon: {
+  usage: { height: 5, borderRadius: 3, backgroundColor: theme.bgSoft, overflow: 'hidden' },
+  usageFill: { height: '100%', backgroundColor: theme.accent, borderRadius: 3 },
+  triggered: { borderColor: theme.amberBorder },
+  alert: { color: theme.amber, fontSize: 13, lineHeight: 19 },
+  error: { color: theme.red, fontSize: 13 },
+  iconButton: {
     width: 44,
     height: 44,
-    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: theme.emeraldBg,
-    borderWidth: 1,
-    borderColor: theme.emeraldBorder,
+    borderRadius: 11,
+    backgroundColor: theme.bgSoft,
   },
-  emptyBody: {
-    color: theme.textMuted,
-    fontSize: 11.5,
-    lineHeight: 17,
-    textAlign: 'center',
-  },
-  ruleTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  symbol: { color: theme.text, fontSize: 16, fontWeight: '800' },
-  removeText: { color: theme.red, fontSize: 12, fontWeight: '700' },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 2 },
-  statusDot: { width: 7, height: 7, borderRadius: 4 },
-  statusText: { color: theme.textMuted, fontSize: 11.5, fontWeight: '600', flex: 1 },
-  enableBtn: {
-    backgroundColor: theme.surfaceElevated,
-    borderColor: theme.emerald,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 11,
-    alignItems: 'center',
-  },
-  enableBtnText: { color: theme.emerald, fontWeight: '800', fontSize: 12.5 },
-  logRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 7 },
-  logSymbol: { color: theme.text, fontSize: 12, fontWeight: '800', width: 64 },
-  logMsg: { color: theme.textMuted, fontSize: 11, flex: 1, lineHeight: 15 },
-  logTime: { color: theme.textMuted, fontSize: 10, fontWeight: '600' },
-  attribution: { color: theme.textMuted, fontSize: 11, textAlign: 'center', fontWeight: '600' },
+  logRow: { borderTopColor: theme.borderSoft, borderTopWidth: 1, paddingTop: 10, gap: 3 },
+  attribution: { textAlign: 'center', fontSize: 11 },
 })

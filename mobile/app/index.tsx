@@ -1,27 +1,36 @@
 import * as Linking from 'expo-linking'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useShareIntentContext } from 'expo-share-intent'
-import { History as HistoryIcon, Info, RefreshCw, ShieldCheck, Wallet as WalletIcon, Radar as RadarIcon } from 'lucide-react-native'
-import React, { useCallback, useEffect, useState } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import {
+  History as HistoryIcon,
+  Settings as SettingsIcon,
+  RefreshCw,
+  ShieldCheck,
+  Wallet as WalletIcon,
+  Radar as RadarIcon,
+} from 'lucide-react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import Animated, { FadeInDown, ReduceMotion } from 'react-native-reanimated'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { TapCheckMark } from '@/components/ui/tapcheck-mark'
 import { theme } from '@/constants/theme'
 import { IconButton } from '@/components/ui/icon-button'
-import { useNetwork } from '@/features/network/use-network'
 import { CheckTab } from '@/features/tapcheck/check-tab'
 import { RadarTab } from '@/features/tapcheck/radar-tab'
 import { WalletTab } from '@/features/tapcheck/wallet-tab'
-import {
-  extractClipboardSolanaCandidate,
-  type RadarRule,
-} from '@/services/tapcheck-api'
+import { useRadarSgt } from '@/features/tapcheck/use-radar-sgt'
+import { useSeekerWallet } from '@/components/seeker-wallet-provider'
+import { extractClipboardSolanaCandidate, type RadarRule } from '@/services/tapcheck-api'
 import { loadRadarRules, saveRadarRules } from '@/services/watchlist-store'
+import { planRadarRuleAdd, type RadarRuleAddStatus } from '@/services/radar-rules'
 import { t, useLang } from '@/services/i18n'
-import { ensureRadarNotificationPermission } from '@/services/radar-notifications'
-import { syncRadarPush } from '@/services/push-register'
+import { syncRadarPush, type PushSyncResult } from '@/services/push-register'
 import { registerRadarBackgroundTask } from '@/services/radar-task'
 
 type TabKey = 'check' | 'wallet' | 'radar'
+
+const tabEntrance = FadeInDown.duration(220).reduceMotion(ReduceMotion.System)
 
 export default function HomeScreen() {
   const [tab, setTab] = useState<TabKey>('check')
@@ -30,21 +39,18 @@ export default function HomeScreen() {
   const [homeNonce, setHomeNonce] = useState(0)
   const [refreshNonce, setRefreshNonce] = useState(0)
   const [rules, setRules] = useState<RadarRule[]>([])
-  const [hasSgt, setHasSgt] = useState(false)
+  const latestRules = useRef(rules)
+  const [rulesLoaded, setRulesLoaded] = useState(false)
+  const [pushResult, setPushResult] = useState<PushSyncResult | null>(null)
+  const pushRequest = useRef(0)
+  const { account } = useSeekerWallet()
+  const hasSgt = useRadarSgt(account?.address, refreshNonce)
   const router = useRouter()
+  const { width } = useWindowDimensions()
+  const compactHeader = width <= 350
   useLang() // re-render labels when the language changes
   // History screen re-runs a check by navigating back with ?q=<mint>&t=<nonce>.
   const routeParams = useLocalSearchParams<{ q?: string; t?: string }>()
-
-  // Network chip in the header is live: it reads the app's selected cluster and
-  // tapping it switches Devnet <-> Mainnet (same switch the MWA connect uses).
-  const { chain, networks, selectedNetwork, setSelectedNetwork } = useNetwork()
-  const isMainnet = chain === 'solana:mainnet'
-  const networkLabel = isMainnet ? 'MAINNET' : 'DEVNET'
-  const toggleNetwork = useCallback(() => {
-    const next = networks.find((n) => n.id !== selectedNetwork.id)
-    if (next) setSelectedNetwork(next)
-  }, [networks, selectedNetwork.id, setSelectedNetwork])
 
   // Content shared from another app (Telegram "Share" -> TapCheck).
   // Reads from the root ShareIntentProvider in app/_layout.tsx so we don't mount
@@ -77,10 +83,37 @@ export default function HomeScreen() {
   }, [routeParams.q, routeParams.t])
 
   useEffect(() => {
-    void loadRadarRules().then(setRules)
-    // Keep the 15-minute OS check alive while the user has watch rules.
+    void loadRadarRules().then((saved) => {
+      latestRules.current = saved
+      setRules(saved)
+      setRulesLoaded(true)
+    })
     void registerRadarBackgroundTask()
   }, [])
+
+  const refreshPush = useCallback(async () => {
+    if (!rulesLoaded) return
+    const request = ++pushRequest.current
+    setPushResult(null)
+    const result = await syncRadarPush(rules)
+    if (request === pushRequest.current) setPushResult(result)
+  }, [rules, rulesLoaded])
+
+  useEffect(() => {
+    if (!rulesLoaded) return
+    let active = true
+    queueMicrotask(() => {
+      if (active) void refreshPush()
+    })
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshPush()
+    })
+    return () => {
+      active = false
+      sub.remove()
+      pushRequest.current += 1
+    }
+  }, [refreshPush, rulesLoaded])
 
   // Handle Android deep-link / incoming URL with a Solana token address
   useEffect(() => {
@@ -109,49 +142,49 @@ export default function HomeScreen() {
   }, [])
 
   const handleAddRule = useCallback(
-    async (rule: RadarRule) => {
-      const limit = hasSgt ? 25 : 5
-      const next = [rule, ...rules.filter((r) => r.id !== rule.id)].slice(0, limit)
-      setRules(next)
-      await saveRadarRules(next)
-      // Ask for notification permission the first time a rule is armed, so the
-      // background check can actually reach the user.
-      void ensureRadarNotificationPermission().then(() => syncRadarPush(next))
+    async (rule: RadarRule): Promise<RadarRuleAddStatus> => {
+      if (!rulesLoaded) return 'loading'
+      const result = planRadarRuleAdd(latestRules.current, rule, hasSgt ? 25 : 5)
+      if (result.status !== 'added') return result.status
+      latestRules.current = result.rules
+      setRules(result.rules)
+      await saveRadarRules(result.rules)
+      return 'added'
     },
-    [hasSgt, rules],
+    [hasSgt, rulesLoaded],
   )
 
-  const handleRemoveRule = useCallback(
-    async (ruleId: string) => {
-      const next = rules.filter((r) => r.id !== ruleId)
-      setRules(next)
-      await saveRadarRules(next)
-      void syncRadarPush(next)
-    },
-    [rules],
-  )
+  const handleRemoveRule = useCallback(async (ruleId: string) => {
+    const next = latestRules.current.filter((r) => r.id !== ruleId)
+    latestRules.current = next
+    setRules(next)
+    await saveRadarRules(next)
+  }, [])
 
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
-        <Pressable onPress={goHome} hitSlop={8} accessibilityRole="button" accessibilityLabel="TapCheck home">
-          <Text style={styles.brand}>
-            <Text style={{ color: theme.emerald }}>Tap</Text>Check
+      <View style={[styles.header, compactHeader && styles.headerCompact]}>
+        <Pressable
+          onPress={goHome}
+          accessibilityRole="button"
+          accessibilityLabel="TapCheck home"
+          style={({ pressed }) => [
+            styles.brandLockup,
+            compactHeader && styles.brandLockupCompact,
+            pressed && styles.pressed,
+          ]}
+        >
+          <TapCheckMark size={compactHeader ? 24 : 32} />
+          <Text style={[styles.brand, compactHeader && styles.brandCompact]} numberOfLines={1}>
+            Tap<Text style={styles.brandAccent}>Check</Text>
           </Text>
         </Pressable>
 
         <View style={styles.headerActions}>
-          <Pressable
-            style={[styles.netPill, isMainnet ? styles.netPillMain : styles.netPillDev]}
-            onPress={toggleNetwork}
-            accessibilityRole="button"
-            accessibilityLabel={`Network ${networkLabel}, tap to switch`}
-          >
-            <View style={[styles.netDot, { backgroundColor: isMainnet ? theme.emerald : theme.amber }]} />
-            <Text style={[styles.netText, { color: isMainnet ? theme.emerald : theme.amber }]}>
-              {networkLabel}
-            </Text>
-          </Pressable>
+          <View style={[styles.netPill, styles.netPillMain]}>
+            <View style={[styles.netDot, { backgroundColor: theme.emerald }]} />
+            <Text style={styles.netText}>MAINNET</Text>
+          </View>
           <Pressable
             testID="open-history"
             style={styles.headerBtn}
@@ -173,14 +206,14 @@ export default function HomeScreen() {
             style={styles.headerBtn}
             onPress={() => router.push('/about')}
             accessibilityRole="button"
-            accessibilityLabel="About TapCheck"
+            accessibilityLabel="Open TapCheck settings"
           >
-            <Info size={15} color={theme.textMuted} strokeWidth={2.2} />
+            <SettingsIcon size={15} color={theme.textMuted} strokeWidth={2.2} />
           </Pressable>
         </View>
       </View>
 
-      <View style={styles.content}>
+      <Animated.View key={tab} style={styles.content} entering={tabEntrance}>
         {tab === 'check' ? (
           <CheckTab
             externalQuery={externalQuery}
@@ -203,7 +236,6 @@ export default function HomeScreen() {
               setExternalQuery(addr)
               setTab('check')
             }}
-            onSgtStatusChange={setHasSgt}
           />
         ) : null}
         {tab === 'radar' ? (
@@ -212,11 +244,14 @@ export default function HomeScreen() {
             hasSgt={hasSgt}
             refreshNonce={refreshNonce}
             onRemoveRule={handleRemoveRule}
+            onFindAsset={goHome}
+            pushResult={pushResult}
+            onRefreshPush={refreshPush}
           />
         ) : null}
-      </View>
+      </Animated.View>
 
-      <View style={styles.tabBar}>
+      <SafeAreaView style={styles.tabBar} edges={['bottom']}>
         {(
           [
             { key: 'check', label: t('tab.check'), Icon: ShieldCheck },
@@ -228,16 +263,11 @@ export default function HomeScreen() {
           return (
             <IconButton
               key={key}
+              testID={`tab-${key}`}
               label={key === 'radar' && rules.length > 0 ? `${label} ${rules.length}` : label}
               active={active}
               accessibilityLabel={`${label} tab`}
-              icon={
-                <Icon
-                  size={19}
-                  color={active ? theme.emerald : theme.textDisabled}
-                  strokeWidth={2.2}
-                />
-              }
+              icon={<Icon size={19} color={active ? theme.accent : theme.textMuted} strokeWidth={2.2} />}
               onPress={() => {
                 if (key === 'check' && tab === 'check') {
                   goHome()
@@ -248,7 +278,7 @@ export default function HomeScreen() {
             />
           )
         })}
-      </View>
+      </SafeAreaView>
     </SafeAreaView>
   )
 }
@@ -259,13 +289,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderBottomWidth: 1,
-    borderBottomColor: theme.border,
+    borderBottomColor: theme.borderSoft,
+    backgroundColor: theme.bgSoft,
   },
-  brand: { color: theme.text, fontSize: 20, fontWeight: '900', letterSpacing: 0.3 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerCompact: { paddingHorizontal: 8, gap: 4 },
+  brandLockup: { flexDirection: 'row', alignItems: 'center', minHeight: 44, minWidth: 0, flexShrink: 1, gap: 7 },
+  brand: { color: theme.text, fontSize: 20, fontWeight: '900', letterSpacing: -0.7, flexShrink: 1 },
+  brandLockupCompact: { gap: 4 },
+  brandCompact: { fontSize: 16 },
+  brandAccent: { color: theme.accent },
+  pressed: { opacity: 0.7 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   netPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -297,9 +335,9 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: theme.border,
     backgroundColor: theme.bgSoft,
-    paddingHorizontal: 8,
-    paddingTop: 4,
-    paddingBottom: 2,
-    gap: 2,
+    paddingHorizontal: 12,
+    paddingTop: 5,
+    paddingBottom: 5,
+    gap: 6,
   },
 })

@@ -36,18 +36,32 @@ export function buildPushMessages(token: string, alerts: FiredAlert[]): ExpoPush
   }));
 }
 
-/** Sends the batch; returns false when Expo rejects the request. */
-export async function sendExpoPush(messages: ExpoPushMessage[]): Promise<boolean> {
-  if (messages.length === 0) return true;
+/** Accepted ticket indices; acceptance is not confirmation of device delivery. */
+export async function sendExpoPush(
+  messages: ExpoPushMessage[],
+  accessToken?: string,
+  fetcher: typeof fetch = fetch
+): Promise<number[]> {
+  if (messages.length === 0) return [];
   try {
-    const res = await fetch(EXPO_PUSH_ENDPOINT, {
+    const res = await fetcher(EXPO_PUSH_ENDPOINT, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      headers: {
+        'content-type': 'application/json', accept: 'application/json',
+        ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+      },
       body: JSON.stringify(messages),
+      signal: AbortSignal.timeout(15_000),
+      redirect: 'error',
     });
-    return res.ok;
+    if (!res.ok) return [];
+    const payload = await res.json() as { data?: unknown };
+    if (!Array.isArray(payload?.data)) return [];
+    return payload.data.slice(0, messages.length).flatMap((ticket, index) =>
+      ticket?.status === 'ok' && typeof ticket.id === 'string' ? [index] : []
+    );
   } catch {
-    return false;
+    return [];
   }
 }
 

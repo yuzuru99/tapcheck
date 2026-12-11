@@ -1,9 +1,10 @@
 import { useLocalSearchParams, useRouter } from 'expo-router'
-import { ChevronLeft, GitCompare } from 'lucide-react-native'
+import { GitCompare } from 'lucide-react-native'
 import React, { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Pill } from '@/components/ui/pill'
+import { PageHeading, workspaceStyles } from '@/components/ui/workspace-ui'
 import { radius, space, theme, type as typeScale, type Tone } from '@/constants/theme'
 import { buildComparison, type CompareResult } from '@/services/compare'
 import { loadRecentChecked, type RecentCheckedToken } from '@/services/history-store'
@@ -97,45 +98,45 @@ export default function CompareScreen() {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <View style={styles.topBar}>
-        <Pressable
-          style={styles.iconBtn}
-          onPress={() => router.back()}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-        >
-          <ChevronLeft size={16} color={theme.text} strokeWidth={2.6} />
-        </Pressable>
-        <Text style={styles.topTitle}>Compare</Text>
-        <View style={styles.iconBtn} />
-      </View>
+      <ScrollView contentContainerStyle={workspaceStyles.scroll}>
+        <PageHeading
+          eyebrow="Research"
+          title="Compare assets"
+          onBack={() => router.back()}
+          description="Review two checked assets side by side."
+          icon={<GitCompare size={20} color={theme.accent} />}
+        />
+        <View style={workspaceStyles.panel}>
+          <Text style={styles.hint}>
+            {leftAddress
+              ? rightAddress
+                ? 'Comparing two tokens'
+                : 'Pick the second token'
+              : 'Pick two tokens from your history'}
+          </Text>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={styles.hint}>
-          {leftAddress ? (rightAddress ? 'Comparing two tokens' : 'Pick the second token') : 'Pick two tokens from your history'}
-        </Text>
-
-        <View style={styles.chipWrap}>
-          {recent.length === 0 ? (
-            <Text style={styles.empty}>Check a few tokens first — comparisons are built from your history.</Text>
-          ) : (
-            recent.map((entry) => {
-              const selected = entry.address === leftAddress || entry.address === rightAddress
-              return (
-                <Pressable
-                  key={entry.address}
-                  testID={`compare-chip-${entry.symbol}`}
-                  style={[styles.chip, selected && styles.chipActive]}
-                  onPress={() => pick(entry.address)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={`Select ${entry.symbol} for comparison`}
-                >
-                  <Text style={[styles.chipText, selected && styles.chipTextActive]}>{entry.symbol}</Text>
-                </Pressable>
-              )
-            })
-          )}
+          <View style={styles.chipWrap}>
+            {recent.length === 0 ? (
+              <Text style={styles.empty}>Check a few tokens first — comparisons are built from your history.</Text>
+            ) : (
+              recent.map((entry) => {
+                const selected = entry.address === leftAddress || entry.address === rightAddress
+                return (
+                  <Pressable
+                    key={entry.address}
+                    testID={`compare-chip-${entry.symbol}`}
+                    style={[styles.chip, selected && styles.chipActive]}
+                    onPress={() => pick(entry.address)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`Select ${entry.symbol} for comparison`}
+                  >
+                    <Text style={[styles.chipText, selected && styles.chipTextActive]}>{entry.symbol}</Text>
+                  </Pressable>
+                )
+              })
+            )}
+          </View>
         </View>
 
         {loading ? (
@@ -168,10 +169,7 @@ export default function CompareScreen() {
 
             {result.rows.map((row) => (
               <View key={row.label} style={styles.row}>
-                <Text
-                  style={[styles.value, row.winner === 'left' && styles.winValue]}
-                  numberOfLines={1}
-                >
+                <Text style={[styles.value, row.winner === 'left' && styles.winValue]} numberOfLines={1}>
                   {row.left}
                 </Text>
                 <Text style={styles.label} numberOfLines={1}>

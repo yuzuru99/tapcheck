@@ -56,7 +56,16 @@ describe('buildComparison', () => {
     const left = makeToken({})
     const right = makeToken({
       security: { ...makeToken({}).security, liquidityUsd: 5_000, volume24hUsd: 2_000, sellable: false },
-      market: { marketCapUsd: 1000, volume24hUsd: 2000, change1hPct: -3, change24hPct: -5, athUsd: 2, athChangePct: -80, athDate: null, fdvUsd: null },
+      market: {
+        marketCapUsd: 1000,
+        volume24hUsd: 2000,
+        change1hPct: -3,
+        change24hPct: -5,
+        athUsd: 2,
+        athChangePct: -80,
+        athDate: null,
+        fdvUsd: null,
+      },
     })
     const cmp = buildComparison(left, right)
     const byLabel = new Map(cmp.rows.map((r) => [r.label, r]))

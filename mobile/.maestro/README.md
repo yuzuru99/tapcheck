@@ -17,11 +17,11 @@ maestro test .maestro/01-inspect.yaml
 
 ## What each flow covers
 
-| File | Checks |
-| --- | --- |
-| `01-inspect.yaml` | paste a CA → Check → result card appears with a verdict |
+| File              | Checks                                                           |
+| ----------------- | ---------------------------------------------------------------- |
+| `01-inspect.yaml` | paste a CA → Check → result card appears with a verdict          |
 | `02-history.yaml` | the check lands in History and re-opening it re-runs the inspect |
-| `03-compare.yaml` | two checks → Compare shortcut → row-by-row comparison |
+| `03-compare.yaml` | two checks → Compare shortcut → row-by-row comparison            |
 
 ## Selectors
 

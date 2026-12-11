@@ -13,6 +13,8 @@ import {
   deleteRegistration,
   isValidExpoToken,
   listRegistrations,
+  PUSH_COOLDOWN_SECONDS,
+  pushCooldownKey,
   sanitiseRules,
   saveRegistration,
   type KvStore,
@@ -61,6 +63,8 @@ export interface WorkerEnv {
   WATCH_KV?: KvStore;
   /** Shared secret required by /api/watch/scan (scheduler caller). */
   CRON_SECRET?: string;
+  /** Required only if enhanced push security is enabled in Expo. */
+  EXPO_ACCESS_TOKEN?: string;
 }
 
 const COINGECKO_ATTRIBUTION = 'Data powered by CoinGecko API (https://www.coingecko.com)';
@@ -1280,6 +1284,27 @@ const ALLOWED_RULE_TYPES = new Set([
   'RWA_SPREAD_BELOW',
 ]);
 
+async function getRadarReferencePrice(
+  cg: CoinGeckoClient,
+  markets: Record<string, unknown>[],
+  mint: string
+): Promise<number | null> {
+  if (!Array.isArray(markets) || markets.length === 0) return null;
+  const solanaMint = (market: Record<string, unknown>) => asRecord(market.platforms)?.solana;
+  let candidates = markets.filter((market) => solanaMint(market) === mint);
+  if (candidates.length === 0) {
+    const info = await cg.getTokenInfo(mint);
+    const coinId = asRecord(asRecord(info.data?.data)?.attributes)?.coingecko_coin_id;
+    if (typeof coinId !== 'string' || !coinId.trim()) return null;
+    candidates = markets.filter((market) => market.id === coinId);
+    if (candidates.length !== 1 || solanaMint(candidates[0])) return null;
+  }
+  if (candidates.length !== 1) return null;
+  const market = candidates[0];
+  return toFiniteNumber(asRecord(market.tokenized_market_data)?.current_price)
+    ?? toFiniteNumber(market.current_price);
+}
+
 app.post('/api/radar/check', async (c) => {
   const body = asRecord(await c.req.json().catch(() => null));
   const rulesRaw = Array.isArray(body?.rules) ? (body.rules as RadarRule[]) : [];
@@ -1327,7 +1352,8 @@ app.post('/api/radar/check', async (c) => {
   }
 
   const checkedAt = new Date().toISOString();
-  const rwaMarketsRes = await cg.getRwaMarkets();
+  const rwaMarketsRes = rulesRaw.some((rule) => rule.type === 'RWA_SPREAD_BELOW')
+    ? await cg.getRwaMarkets() : null;
 
   const results: RadarCheckResult[] = await Promise.all(
     rulesRaw.map(async (rule) => {
@@ -1341,15 +1367,7 @@ app.post('/api/radar/check', async (c) => {
 
       let spreadPct: number | null = null;
       if (rule.type === 'RWA_SPREAD_BELOW') {
-        const matchedRwa = (rwaMarketsRes.data ?? []).find((m) => {
-          const sym = typeof m.symbol === 'string' ? m.symbol.toLowerCase() : '';
-          const ruleSym = rule.symbol.toLowerCase();
-          const ruleStripped = ruleSym.replace(/(x|on|b)$/, '');
-          return sym.length > 0 && (sym === ruleSym || (ruleSym !== ruleStripped && sym === ruleStripped));
-        });
-        const tmd = asRecord(matchedRwa?.tokenized_market_data);
-        const refPrice =
-          toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matchedRwa?.current_price);
+        const refPrice = await getRadarReferencePrice(cg, rwaMarketsRes?.data ?? [], rule.tokenAddress);
         spreadPct = computeSpread(currentPrice, refPrice).spreadPct;
       }
 
@@ -1437,18 +1455,26 @@ app.post('/api/watch/scan', async (c) => {
   }
 
   const registrations = await listRegistrations(kv);
-  if (registrations.length === 0) {
-    return c.json({ users: 0, rules: 0, pushed: 0, checkedAt: new Date().toISOString() });
-  }
+  const diagnostics = {
+    evaluated: 0, unavailable: 0, triggered: 0, suppressedByCooldown: 0,
+    poolLookupFailures: 0, rwaMarketLookupFailed: false,
+  };
 
-  // One pool read per token, shared by every user watching it.
-  const addresses = [...new Set(registrations.flatMap((reg) => reg.rules.map((r) => r.tokenAddress)))];
-  const needsSpread = registrations.some((reg) => reg.rules.some((r) => r.type === 'RWA_SPREAD_BELOW'));
-  const rwaMarketsRes = needsSpread ? await cg.getRwaMarkets() : { data: null, status: null };
+  // One pool and reference read per mint, shared by all matching watchers.
+  const allRules = registrations.flatMap((reg) => reg.rules);
+  const addresses = [...new Set(allRules.map((rule) => rule.tokenAddress))];
+  const spreadAddresses = new Set(allRules.filter((rule) => rule.type === 'RWA_SPREAD_BELOW').map((rule) => rule.tokenAddress));
+  const rwaMarketsRes = spreadAddresses.size ? await cg.getRwaMarkets() : null;
+  diagnostics.rwaMarketLookupFailed = rwaMarketsRes?.status.ok === false;
+  const rwaReferencePrices = new Map<string, number | null>();
 
   const signals = new Map<string, { price: number | null; liquidityUsd: number | null }>();
   for (const address of addresses) {
     const poolsRes = await cg.getTokenPools(address);
+    if (!poolsRes.status.ok) diagnostics.poolLookupFailures += 1;
+    if (spreadAddresses.has(address)) {
+      rwaReferencePrices.set(address, await getRadarReferencePrice(cg, rwaMarketsRes?.data ?? [], address));
+    }
     const poolsArr = Array.isArray(poolsRes.data?.data)
       ? (poolsRes.data.data as Array<Record<string, unknown>>)
       : [];
@@ -1462,23 +1488,23 @@ app.post('/api/watch/scan', async (c) => {
   const checkedAt = new Date().toISOString();
   let ruleCount = 0;
   let pushed = 0;
+  let rejected = 0;
   for (const registration of registrations) {
     const fired: FiredAlert[] = [];
     for (const rule of registration.rules) {
       ruleCount += 1;
       const signal = signals.get(rule.tokenAddress) ?? { price: null, liquidityUsd: null };
-      let spreadPct: number | null = null;
-      if (rule.type === 'RWA_SPREAD_BELOW') {
-        const matched = (rwaMarketsRes.data ?? []).find((m) => {
-          const sym = typeof m.symbol === 'string' ? m.symbol.toLowerCase() : '';
-          const ruleSym = rule.symbol.toLowerCase();
-          const ruleStripped = ruleSym.replace(/(x|on|b)$/, '');
-          return sym.length > 0 && (sym === ruleSym || (ruleSym !== ruleStripped && sym === ruleStripped));
-        });
-        const tmd = asRecord(matched?.tokenized_market_data);
-        const refPrice = toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matched?.current_price);
-        spreadPct = computeSpread(signal.price, refPrice).spreadPct;
+      const spreadPct = rule.type === 'RWA_SPREAD_BELOW'
+        ? computeSpread(signal.price, rwaReferencePrices.get(rule.tokenAddress) ?? null).spreadPct
+        : null;
+      const hasInput = rule.type === 'RWA_SPREAD_BELOW' ? spreadPct !== null
+        : rule.type === 'LP_DROP_PCT' ? signal.liquidityUsd !== null && (rule.baselineLiquidityUsd ?? 0) > 0
+        : signal.price !== null;
+      if (!hasInput) {
+        diagnostics.unavailable += 1;
+        continue;
       }
+      diagnostics.evaluated += 1;
       const verdict = evaluateRadarRule(rule, {
         price: signal.price,
         liquidityUsd: signal.liquidityUsd,
@@ -1493,13 +1519,24 @@ app.post('/api/watch/scan', async (c) => {
         });
       }
     }
-    if (fired.length > 0) {
-      const ok = await sendExpoPush(buildPushMessages(registration.expoPushToken, fired));
-      if (ok) pushed += fired.length;
+    diagnostics.triggered += fired.length;
+    const token = registration.expoPushToken;
+    const eligible: FiredAlert[] = [];
+    for (const alert of fired) {
+      if (await kv.get(pushCooldownKey(token, alert.ruleId))) diagnostics.suppressedByCooldown += 1;
+      else eligible.push(alert);
+    }
+    const accepted = await sendExpoPush(buildPushMessages(token, eligible), c.env.EXPO_ACCESS_TOKEN);
+    pushed += accepted.length;
+    rejected += eligible.length - accepted.length;
+    for (const index of accepted) {
+      await kv.put(pushCooldownKey(token, eligible[index].ruleId), checkedAt, {
+        expirationTtl: PUSH_COOLDOWN_SECONDS,
+      });
     }
   }
 
-  return c.json({ users: registrations.length, rules: ruleCount, pushed, checkedAt });
+  return c.json({ users: registrations.length, rules: ruleCount, ...diagnostics, pushed, rejected, checkedAt });
 });
 
 // Solana dApp Store required legal pages
@@ -1510,7 +1547,7 @@ app.get('/privacy', (c) => {
 <h1>TapCheck Privacy Policy</h1>
 <p>TapCheck does not collect private keys, seed phrases, or personal identity data. Wallet signing is performed exclusively inside your device's Mobile Wallet Adapter / Seed Vault Wallet.</p>
 <p>Public Solana addresses and token contract addresses you inspect are sent to the TapCheck proxy solely to fetch public market, liquidity, and PnL data from CoinGecko API and Solana RPC.</p>
-<p>Watchlist rules are stored locally on your device.</p>
+<p>Watchlist rules are stored locally. When closed-app alerts are configured and you allow notifications, the TapCheck server stores the active alert rules and an Expo push token to deliver those alerts. Removing all rules while push is connected removes the server registration.</p>
 </body></html>`);
 });
 

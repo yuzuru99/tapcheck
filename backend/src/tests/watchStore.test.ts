@@ -69,6 +69,23 @@ test('registrations round-trip through the store', async () => {
   assert.equal((await listRegistrations(kv)).length, 0);
 });
 
+test('registrations are read across KV cursors, including an empty page', async () => {
+  const kv = fakeKv();
+  const first = 'ExponentPushToken[firstxxxxxxxxxxxx]';
+  const last = 'ExponentPushToken[lastxxxxxxxxxxxxx]';
+  await saveRegistration(kv, first, [rule], new Date());
+  await saveRegistration(kv, last, [rule], new Date());
+  const visited: Array<string | undefined> = [];
+  kv.list = async ({ cursor } = {}) => {
+    visited.push(cursor);
+    if (!cursor) return { keys: [{ name: `watch:${first}` }], list_complete: false, cursor: 'empty' };
+    if (cursor === 'empty') return { keys: [], list_complete: false, cursor: 'last' };
+    return { keys: [{ name: `watch:${last}` }], list_complete: true };
+  };
+  assert.deepEqual((await listRegistrations(kv)).map((item) => item.expoPushToken), [first, last]);
+  assert.deepEqual(visited, [undefined, 'empty', 'last']);
+});
+
 test('corrupt entries are skipped, not thrown', async () => {
   const kv = fakeKv();
   await kv.put('watch:broken', '{not json');

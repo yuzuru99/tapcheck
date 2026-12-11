@@ -4,6 +4,7 @@ import React, { useCallback, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Pill } from '@/components/ui/pill'
+import { PageHeading, workspaceStyles } from '@/components/ui/workspace-ui'
 import { radius, space, theme, type as typeScale, type Tone } from '@/constants/theme'
 import { t, useLang, verdictText } from '@/services/i18n'
 import {
@@ -68,7 +69,7 @@ export default function HistoryScreen() {
         >
           <ChevronLeft size={16} color={theme.text} strokeWidth={2.6} />
         </Pressable>
-        <Text style={styles.topTitle}>{t('history.title')}</Text>
+        <Text style={styles.topTitle}>TapCheck</Text>
         <Pressable
           style={styles.iconBtn}
           onPress={() => void handleClear()}
@@ -76,24 +77,17 @@ export default function HistoryScreen() {
           accessibilityRole="button"
           accessibilityLabel={t('history.clear')}
         >
-          <Trash2
-            size={15}
-            color={entries.length === 0 ? theme.textMuted : theme.red}
-            strokeWidth={2.4}
-          />
+          <Trash2 size={15} color={entries.length === 0 ? theme.textMuted : theme.red} strokeWidth={2.4} />
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <View style={styles.intro}>
-          <View style={styles.introIcon}>
-            <History size={16} color={theme.emerald} strokeWidth={2.4} />
-          </View>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.introTitle}>{t('history.title')}</Text>
-            <Text style={styles.introBody}>{t('history.intro')}</Text>
-          </View>
-        </View>
+      <ScrollView contentContainerStyle={workspaceStyles.scroll}>
+        <PageHeading
+          eyebrow="On this device"
+          title={t('history.title')}
+          description={t('history.intro')}
+          icon={<History size={19} color={theme.accent} />}
+        />
 
         {entries.length >= 2 ? (
           <Pressable
@@ -126,9 +120,7 @@ export default function HistoryScreen() {
               style={styles.row}
               accessibilityRole="button"
               accessibilityLabel={`Re-check ${entry.symbol}`}
-              onPress={() =>
-                router.push({ pathname: '/', params: { q: entry.address, t: String(Date.now()) } })
-              }
+              onPress={() => router.push({ pathname: '/', params: { q: entry.address, t: String(Date.now()) } })}
             >
               <View style={styles.rowTop}>
                 <Text style={styles.symbol}>{entry.symbol}</Text>
@@ -138,7 +130,9 @@ export default function HistoryScreen() {
                 {entry.name ?? entry.address}
               </Text>
               <View style={styles.rowMeta}>
-                <Text style={styles.metaText}>{t('history.score')} {entry.score}/100</Text>
+                <Text style={styles.metaText}>
+                  {t('history.score')} {entry.score}/100
+                </Text>
                 <Text style={styles.metaDot}>·</Text>
                 <Text style={styles.metaText}>{formatRelativeTime(entry.checkedAt)}</Text>
                 {entry.priceUsd !== null && entry.priceUsd !== undefined ? (

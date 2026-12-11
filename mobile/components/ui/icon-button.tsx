@@ -10,11 +10,13 @@ interface IconButtonProps {
   label?: string
   active?: boolean
   badge?: string | number
+  testID?: string
 }
 
-export function IconButton({ icon, onPress, accessibilityLabel, label, active, badge }: IconButtonProps) {
+export function IconButton({ icon, onPress, accessibilityLabel, label, active, badge, testID }: IconButtonProps) {
   return (
     <Pressable
+      testID={testID}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
@@ -25,7 +27,7 @@ export function IconButton({ icon, onPress, accessibilityLabel, label, active, b
         pressed && { opacity: 0.7 },
       ]}
     >
-      <View style={styles.iconWrap}>{icon}</View>
+      <View style={[styles.iconWrap, label && styles.tabIcon, label && active && styles.tabIconActive]}>{icon}</View>
       {label ? (
         <Text style={[styles.label, active && styles.labelActive]} numberOfLines={1}>
           {label}
@@ -48,9 +50,21 @@ const styles = StyleSheet.create({
     borderColor: theme.border,
   },
   roundActive: { borderColor: theme.emeraldBorder, backgroundColor: theme.emeraldBg },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: space.md, gap: 3 },
-  tabActive: {},
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 52,
+    padding: space.xs,
+    gap: 3,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  tabActive: { backgroundColor: theme.surface, borderColor: theme.borderSoft },
   iconWrap: { alignItems: 'center', justifyContent: 'center' },
-  label: { color: theme.textDisabled, fontSize: typeScale.micro, fontWeight: '800' },
-  labelActive: { color: theme.emerald },
+  tabIcon: { width: 42, height: 24, borderRadius: radius.pill },
+  tabIconActive: { backgroundColor: theme.accentWash },
+  label: { color: theme.textMuted, fontSize: typeScale.tiny, fontWeight: '800' },
+  labelActive: { color: theme.accent },
 })

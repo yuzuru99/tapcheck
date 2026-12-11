@@ -7,10 +7,9 @@ import type { RadarRule } from './tapcheck-api'
 /**
  * Server-side radar delivery.
  *
- * The local background task is throttled by Android (~15 min, killable). When a
- * rule is armed we also hand the Expo push token and the rules to the backend,
- * which a scheduled job scans and pushes from. Every step degrades quietly: no
- * project id, no permission or an offline device just means local-only alerts.
+ * Local checks only run while TapCheck is active. Closed-app alerts require
+ * Android Firebase configuration, push registration, and a backend scheduler.
+ * If registration fails, foreground checks still work.
  */
 
 function projectId(): string | null {
@@ -20,16 +19,28 @@ function projectId(): string | null {
 
 function hasAndroidFcmConfig(): boolean {
   if (Platform.OS !== 'android') return true
-  return Boolean(Constants.expoConfig?.android?.googleServicesFile)
+  const extra = Constants.expoConfig?.extra as { radarPush?: { androidConfigured?: boolean } } | undefined
+  return extra?.radarPush?.androidConfigured === true || Boolean(Constants.expoConfig?.android?.googleServicesFile)
 }
 
-export interface PushSyncResult {
-  ok: boolean
-  reason?: 'no_project_id' | 'no_fcm_config' | 'no_permission' | 'request_failed'
-  token?: string
+export function isRadarPushConfigured(): boolean {
+  return Platform.OS !== 'web' && hasAndroidFcmConfig() && Boolean(projectId())
 }
 
-export async function syncRadarPush(rules: RadarRule[]): Promise<PushSyncResult> {
+export type PushSyncResult =
+  | { ok: true; registered: boolean }
+  | { ok: false; reason: 'no_project_id' | 'no_fcm_config' | 'no_permission' | 'server_unavailable' | 'request_failed' }
+
+let registrationQueue: Promise<unknown> = Promise.resolve()
+
+export function syncRadarPush(rules: RadarRule[]): Promise<PushSyncResult> {
+  // Finish older writes before applying the newest watchlist to the server.
+  const next = registrationQueue.then(() => registerRadarPush(rules))
+  registrationQueue = next.catch(() => undefined)
+  return next
+}
+
+async function registerRadarPush(rules: RadarRule[]): Promise<PushSyncResult> {
   if (Platform.OS === 'web') return { ok: false, reason: 'no_permission' }
   if (!hasAndroidFcmConfig()) return { ok: false, reason: 'no_fcm_config' }
   const id = projectId()
@@ -42,13 +53,11 @@ export async function syncRadarPush(rules: RadarRule[]): Promise<PushSyncResult>
     const token = (await Notifications.getExpoPushTokenAsync({ projectId: id })).data
     const url = `${AppConfig.apiBaseUrl}/api/watch/register`
 
-    if (rules.length === 0) {
-      await fetch(`${url}?token=${encodeURIComponent(token)}`, { method: 'DELETE' })
-      return { ok: true, token }
-    }
-
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 15_000)
     const res = await fetch(url, {
       method: 'POST',
+      signal: controller.signal,
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
         token,
@@ -61,9 +70,14 @@ export async function syncRadarPush(rules: RadarRule[]): Promise<PushSyncResult>
           baselineLiquidityUsd: rule.baselineLiquidityUsd,
         })),
       }),
-    })
-    if (!res.ok) return { ok: false, reason: 'request_failed', token }
-    return { ok: true, token }
+    }).finally(() => clearTimeout(timeout))
+    if (!res.ok) return { ok: false, reason: res.status === 503 ? 'server_unavailable' : 'request_failed' }
+    const acknowledgement = (await res.json()) as { registered?: boolean; rules?: number }
+    const registered = rules.length > 0
+    if (acknowledgement?.registered !== registered || acknowledgement.rules !== rules.length) {
+      return { ok: false, reason: 'request_failed' }
+    }
+    return { ok: true, registered }
   } catch {
     return { ok: false, reason: 'request_failed' }
   }

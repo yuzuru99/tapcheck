@@ -27,9 +27,7 @@ export async function loadRecentChecked(): Promise<RecentCheckedToken[]> {
   }
 }
 
-export async function recordRecentChecked(
-  entry: RecentCheckedToken,
-): Promise<RecentCheckedToken[]> {
+export async function recordRecentChecked(entry: RecentCheckedToken): Promise<RecentCheckedToken[]> {
   const existing = await loadRecentChecked()
   const next = [entry, ...existing.filter((x) => x.address !== entry.address)].slice(0, MAX_ENTRIES)
   try {

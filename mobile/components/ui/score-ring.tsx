@@ -17,13 +17,7 @@ interface ScoreRingProps {
  * Compact circular gauge for the TapCheck risk score. Reads faster than a
  * number in a pill: the arc length *is* the score.
  */
-export function ScoreRing({
-  value,
-  size = 34,
-  thickness = 3,
-  tone = 'emerald',
-  label,
-}: ScoreRingProps) {
+export function ScoreRing({ value, size = 34, thickness = 3, tone = 'emerald', label }: ScoreRingProps) {
   const pct = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0))
   const radius = (size - thickness) / 2
   const circumference = 2 * Math.PI * radius
@@ -33,14 +27,7 @@ export function ScoreRing({
   return (
     <View style={{ width: size, height: size }} accessibilityLabel={`Risk score ${text} of 100`}>
       <Svg width={size} height={size}>
-        <Circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          stroke={theme.borderSoft}
-          strokeWidth={thickness}
-          fill="none"
-        />
+        <Circle cx={size / 2} cy={size / 2} r={radius} stroke={theme.borderSoft} strokeWidth={thickness} fill="none" />
         <Circle
           cx={size / 2}
           cy={size / 2}
@@ -55,9 +42,7 @@ export function ScoreRing({
       </Svg>
       <View style={StyleSheet.absoluteFill}>
         <View style={styles.center}>
-          <Text style={{ color: fg, fontSize: Math.max(9, size * 0.3), fontWeight: '800' }}>
-            {text}
-          </Text>
+          <Text style={{ color: fg, fontSize: Math.max(9, size * 0.3), fontWeight: '800' }}>{text}</Text>
         </View>
       </View>
     </View>

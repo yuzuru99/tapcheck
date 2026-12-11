@@ -61,9 +61,7 @@ export function TokenRow({
       {rank != null ? <Text style={styles.rank}>{rank}</Text> : null}
 
       <View style={[styles.avatar, tone === 'neutral' && { backgroundColor: theme.surfaceRaised }]}>
-        <Text style={[styles.avatarText, { color: avatarFg }]}>
-          {initial}
-        </Text>
+        <Text style={[styles.avatarText, { color: avatarFg }]}>{initial}</Text>
       </View>
 
       <View style={styles.mid}>

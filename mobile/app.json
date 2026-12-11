@@ -4,7 +4,7 @@
     "slug": "tapcheck",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/tapcheck-icon.png",
     "scheme": "tapcheck",
     "userInterfaceStyle": "dark",
     "ios": {
@@ -13,22 +13,16 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#0B0E14",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "foregroundImage": "./assets/images/tapcheck-adaptive.png",
+        "monochromeImage": "./assets/images/tapcheck-monochrome.png"
       },
-      "blockedPermissions": [
-        "android.permission.SYSTEM_ALERT_WINDOW"
-      ],
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "predictiveBackGestureEnabled": false,
       "package": "com.tapcheck.seeker",
       "intentFilters": [
         {
           "action": "VIEW",
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ],
+          "category": ["BROWSABLE", "DEFAULT"],
           "data": [
             {
               "scheme": "https",
@@ -61,7 +55,7 @@
     },
     "web": {
       "output": "single",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/tapcheck-favicon.png"
     },
     "plugins": [
       [
@@ -76,7 +70,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-icon.png",
+          "image": "./assets/images/tapcheck-splash.png",
           "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#0B0E14",
@@ -96,9 +90,7 @@
       [
         "expo-share-intent",
         {
-          "androidIntentFilters": [
-            "text/*"
-          ],
+          "androidIntentFilters": ["text/*"],
           "iosActivationRules": {
             "NSExtensionActivationSupportsText": true
           },

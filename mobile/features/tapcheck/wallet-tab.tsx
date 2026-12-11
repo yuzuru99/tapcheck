@@ -1,13 +1,12 @@
-import { getAddMemoInstruction } from '@solana-program/memo'
-import * as Haptics from 'expo-haptics'
-import * as WebBrowser from 'expo-web-browser'
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -15,13 +14,14 @@ import {
 import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { AppConfig } from '@/constants/app-config'
 import { theme, type Tone } from '@/constants/theme'
+import { PageHeading, SectionHeading, WorkspaceButton, workspaceStyles } from '@/components/ui/workspace-ui'
 import { TokenRow } from '@/components/ui/token-row'
 import { Pill } from '@/components/ui/pill'
 import { SkeletonRow } from '@/components/ui/skeleton'
-import { LogOut, PenLine, UserSearch, Wallet as WalletIcon } from 'lucide-react-native'
-import { useNetwork } from '@/features/network/use-network'
+import { LogOut, UserSearch, Wallet as WalletIcon } from 'lucide-react-native'
+import { hasHoldingPrice, walletHoldingIdentity, walletHoldingsView } from './wallet-holdings'
 import { fetchWalletSentinel, type WalletResponse } from '@/services/tapcheck-api'
-import { loadPnlHistory, recordPnlSnapshot, toChartSeries, type PnlSnapshot } from '@/services/pnl-history'
+import { recordPnlSnapshot, toChartSeries, type PnlSnapshot } from '@/services/pnl-history'
 import { SparklineChart } from '@/components/sparkline-chart'
 
 type HoldingTag = WalletResponse['holdings'][number]['riskTag']
@@ -54,7 +54,6 @@ interface WalletTabProps {
   refreshNonce: number
   onClearInspectedWallet: () => void
   onSelectToken: (tokenAddress: string) => void
-  onSgtStatusChange: (hasSgt: boolean) => void
 }
 
 function formatSignedUsd(val: number | null): string {
@@ -63,272 +62,222 @@ function formatSignedUsd(val: number | null): string {
   return `${sign}$${Math.abs(val).toLocaleString(undefined, { maximumFractionDigits: 2 })}`
 }
 
-export function WalletTab({
-  inspectedWallet,
-  refreshNonce,
-  onClearInspectedWallet,
-  onSelectToken,
-  onSgtStatusChange,
-}: WalletTabProps) {
-  const { account, connect, disconnect, sendTransactions } = useSeekerWallet()
-  const { networks, selectedNetwork, setSelectedNetwork } = useNetwork()
+export function WalletTab({ inspectedWallet, refreshNonce, onClearInspectedWallet, onSelectToken }: WalletTabProps) {
+  const { account, connect, disconnect } = useSeekerWallet()
 
   const [previewSample, setPreviewSample] = useState(false)
   const [manualWalletInput, setManualWalletInput] = useState('')
   const [manualWalletQuery, setManualWalletQuery] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [walletData, setWalletData] = useState<WalletResponse | null>(null)
-  const [pnlHistory, setPnlHistory] = useState<PnlSnapshot[]>([])
-  const [signStatus, setSignStatus] = useState<string | null>(null)
-  const [txSignature, setTxSignature] = useState<string | null>(null)
-
+  const [walletResult, setWalletResult] = useState<{ query: string; data: WalletResponse } | null>(null)
+  const [historyResult, setHistoryResult] = useState<{ query: string; points: PnlSnapshot[] } | null>(null)
+  const walletRequest = useRef(0)
+  const [hideUnpriced, setHideUnpriced] = useState(true)
+  const [walletAction, setWalletAction] = useState<'connect' | 'disconnect' | null>(null)
+  const [walletActionError, setWalletActionError] = useState<string | null>(null)
+  const walletActionLock = useRef(false)
+  const isWebPreview = Platform.OS === 'web'
   const activeAddress =
-    inspectedWallet ??
-    manualWalletQuery ??
-    (previewSample ? AppConfig.sampleActiveWallet : account?.address ?? null)
-
-  const isOwnConnectedWallet =
-    !inspectedWallet &&
-    !manualWalletQuery &&
-    !previewSample &&
-    Boolean(account?.address) &&
-    activeAddress === account?.address
-
-  useEffect(() => {
-    if (!activeAddress) {
-      setPnlHistory([])
-      return
-    }
-    void loadPnlHistory(activeAddress).then(setPnlHistory)
-  }, [activeAddress])
+    inspectedWallet ?? manualWalletQuery ?? (previewSample ? AppConfig.sampleActiveWallet : (account?.address ?? null))
+  const walletData = walletResult?.query === activeAddress ? walletResult.data : null
+  const pnlHistory = historyResult?.query === activeAddress ? historyResult.points : []
+  const allHoldings = walletData?.holdings ?? []
+  const { holdings: visibleHoldings, unpricedCount } = walletHoldingsView(allHoldings, hideUnpriced)
 
   const loadWallet = useCallback(async () => {
+    const request = ++walletRequest.current
+    setError(null)
     if (!activeAddress) {
-      setWalletData(null)
-      if (!inspectedWallet && !previewSample) {
-        onSgtStatusChange(false)
-      }
+      setWalletResult(null)
+      setHistoryResult(null)
+      setLoading(false)
       return
     }
     setLoading(true)
-    setError(null)
     try {
       const res = await fetchWalletSentinel(activeAddress)
-      setWalletData(res)
-      // CoinGecko only serves current PnL, so the trend is snapshotted locally.
+      if (request !== walletRequest.current) return
+      setWalletResult({ query: activeAddress, data: res })
+      // Local snapshots are best-effort and must not change the active wallet.
       void recordPnlSnapshot(activeAddress, {
         totalValueUsd: res.portfolio.totalValueUsd,
         realisedPnlUsd: res.portfolio.realisedPnlUsd,
         unrealisedPnlUsd: res.portfolio.unrealisedPnlUsd,
-      }).then(setPnlHistory)
-      if (isOwnConnectedWallet) {
-        onSgtStatusChange(res.seeker.hasGenesisToken)
-      }
+      })
+        .then((points) => {
+          if (request === walletRequest.current) setHistoryResult({ query: activeAddress, points })
+        })
+        .catch(() => undefined)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load wallet')
+      if (request === walletRequest.current) setError(err instanceof Error ? err.message : 'Failed to load wallet')
     } finally {
-      setLoading(false)
+      if (request === walletRequest.current) setLoading(false)
     }
-  }, [activeAddress, inspectedWallet, isOwnConnectedWallet, onSgtStatusChange, previewSample])
+  }, [activeAddress])
 
   useEffect(() => {
     void loadWallet()
+    return () => {
+      walletRequest.current += 1
+    }
   }, [loadWallet, refreshNonce])
 
-  const handleToggleNetwork = () => {
-    const next = networks.find((n) => n.id !== selectedNetwork.id) ?? networks[0]
-    if (next) setSelectedNetwork(next)
-  }
-
-  const handleDevnetTestSign = async () => {
-    setSignStatus(null)
-    setTxSignature(null)
+  const runWalletAction = async (action: 'connect' | 'disconnect', run: () => Promise<unknown>) => {
+    if (walletActionLock.current) return
+    walletActionLock.current = true
+    setWalletAction(action)
+    setWalletActionError(null)
     try {
-      const signer = account ?? (await connect())
-      const sig = await sendTransactions([
-        getAddMemoInstruction({
-          memo: `TapCheck Seeker Session Verified for ${signer.address}`,
-        }),
-      ])
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
-      setTxSignature(sig)
-      setSignStatus(`Signed onchain! Tap to view Tx ${sig.slice(0, 14)}... on Solscan`)
+      await run()
     } catch (err) {
-      setSignStatus(err instanceof Error ? err.message : 'Signing failed or cancelled')
+      const label = action === 'connect' ? 'Connection' : 'Disconnect'
+      const detail = err instanceof Error && err.message ? ` ${err.message}` : ''
+      setWalletActionError(`${label} failed or was cancelled.${detail}`)
+    } finally {
+      walletActionLock.current = false
+      setWalletAction(null)
     }
   }
 
-  const isDevnet = selectedNetwork.id.includes('devnet')
-
   return (
     <ScrollView
-      contentContainerStyle={styles.scroll}
+      contentContainerStyle={workspaceStyles.scroll}
+      keyboardShouldPersistTaps="handled"
       refreshControl={
-        <RefreshControl
-          refreshing={loading}
-          onRefresh={() => void loadWallet()}
-          tintColor={theme.emerald}
-        />
+        <RefreshControl refreshing={loading} onRefresh={() => void loadWallet()} tintColor={theme.emerald} />
       }
     >
-      <View style={styles.hero}>
-        <View style={styles.heroGlow} pointerEvents="none" />
+      <PageHeading
+        eyebrow="Portfolio"
+        title="Wallet"
+        description="Connect your Seeker wallet or look up any Solana account."
+        icon={<WalletIcon size={21} color={theme.accent} />}
+      />
+      <View style={workspaceStyles.panel}>
         <View style={styles.heroTop}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.heroKicker}>WALLET SENTINEL</Text>
             <Text style={styles.handleText} numberOfLines={1}>
               {walletData?.skrDomain ??
-                (activeAddress
-                  ? `${activeAddress.slice(0, 4)}…${activeAddress.slice(-4)}`
-                  : 'Not connected')}
+                (activeAddress ? `${activeAddress.slice(0, 4)}…${activeAddress.slice(-4)}` : 'Not connected')}
             </Text>
           </View>
-          <Pressable
-            style={[styles.netPill, { borderColor: isDevnet ? theme.amber : theme.emerald }]}
-            onPress={handleToggleNetwork}
-            accessibilityRole="button"
-            accessibilityLabel={`Network ${isDevnet ? 'devnet' : 'mainnet'}, tap to switch`}
-          >
-            <Text
-              style={[styles.netPillText, { color: isDevnet ? theme.amber : theme.emerald }]}
-            >
-              {isDevnet ? 'DEVNET' : 'MAINNET'}
-            </Text>
-          </Pressable>
+          <Pill label="READ-ONLY" tone="neutral" />
         </View>
 
         <View style={styles.badgeLine}>
-          {walletData?.seeker.hasGenesisToken ? (
-            <Pill label="SGT VERIFIED" tone="emerald" />
-          ) : (
-            <Pill label="NO SGT" tone="neutral" />
-          )}
-          {previewSample ? <Pill label="SAMPLE · READ-ONLY" tone="purple" /> : null}
-          {inspectedWallet || manualWalletQuery ? (
-            <Pill label="INSPECTING" tone="purple" />
+          {walletData ? (
+            <Pill
+              label={walletData.seeker.hasGenesisToken ? 'SGT VERIFIED' : 'NO SGT'}
+              tone={walletData.seeker.hasGenesisToken ? 'emerald' : 'neutral'}
+            />
           ) : null}
+          {previewSample ? <Pill label="SAMPLE · READ-ONLY" tone="purple" /> : null}
+          {inspectedWallet || manualWalletQuery ? <Pill label="INSPECTING" tone="purple" /> : null}
         </View>
 
-        <View style={styles.walletControls}>
-          {account ? (
-            <Pressable
-              style={styles.secondaryBtn}
-              onPress={() => void disconnect()}
-              accessibilityRole="button"
-              accessibilityLabel="Disconnect wallet"
-            >
-              <LogOut size={13} color={theme.text} strokeWidth={2.4} />
-              <Text style={styles.secondaryBtnText}>Disconnect</Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              style={styles.primaryBtn}
-              onPress={() => void connect()}
-              accessibilityRole="button"
-              accessibilityLabel="Connect Seeker wallet"
-            >
-              <WalletIcon size={14} color={theme.inkOnAccent} strokeWidth={2.6} />
-              <Text style={styles.primaryBtnText}>Connect Seeker / MWA</Text>
-            </Pressable>
-          )}
-          <Pressable
-            style={styles.secondaryBtn}
-            onPress={() => void handleDevnetTestSign()}
-            accessibilityRole="button"
-            accessibilityLabel="Test MWA sign"
-          >
-            <PenLine size={13} color={theme.text} strokeWidth={2.4} />
-            <Text style={styles.secondaryBtnText}>Test sign</Text>
-          </Pressable>
-        </View>
-
-        {signStatus ? (
-          <Pressable
-            disabled={!txSignature}
-            accessibilityRole="button"
-            accessibilityLabel="Open the signed transaction on Solscan"
-            onPress={() => {
-              if (txSignature) {
-                const clusterParam = isDevnet ? '?cluster=devnet' : ''
-                void WebBrowser.openBrowserAsync(
-                  `https://solscan.io/tx/${encodeURIComponent(txSignature)}${clusterParam}`,
-                )
+        {isWebPreview ? (
+          <Text style={workspaceStyles.body}>
+            Web preview is read-only. Connect your wallet in the Android app to look up its public address.
+          </Text>
+        ) : (
+          <>
+            <WorkspaceButton
+              testID={account ? 'wallet-disconnect' : 'wallet-connect'}
+              label={
+                walletAction === 'connect'
+                  ? 'Connecting...'
+                  : walletAction === 'disconnect'
+                    ? 'Disconnecting...'
+                    : account
+                      ? 'Disconnect wallet'
+                      : 'Connect Seeker wallet'
               }
-            }}
-          >
-            <Text style={[styles.signStatus, txSignature && { textDecorationLine: 'underline' }]}>
-              {signStatus}
-            </Text>
-          </Pressable>
+              disabled={walletAction !== null}
+              quiet={Boolean(account)}
+              onPress={() =>
+                void (account ? runWalletAction('disconnect', disconnect) : runWalletAction('connect', connect))
+              }
+              icon={account ? <LogOut size={15} color={theme.accent} /> : <WalletIcon size={15} color={theme.accent} />}
+            />
+          </>
+        )}
+        {walletActionError ? (
+          <Text testID="wallet-action-error" accessibilityRole="alert" style={{ color: theme.red }}>
+            {walletActionError}
+          </Text>
         ) : null}
       </View>
 
-      <View style={styles.walletSearchRow}>
-        <UserSearch size={15} color={theme.textDisabled} strokeWidth={2.4} />
-        <TextInput
-          placeholder="Inspect wallet address or .skr"
-          placeholderTextColor={theme.textMuted}
-          value={manualWalletInput}
-          onChangeText={setManualWalletInput}
-          onSubmitEditing={() => {
-            const clean = manualWalletInput.trim()
-            if (clean) {
-              onClearInspectedWallet()
-              setPreviewSample(false)
-              setManualWalletQuery(clean)
-            }
-          }}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.walletInput}
-        />
-        <Pressable
-          style={styles.walletGoBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Inspect the entered wallet address"
-          onPress={() => {
-            const clean = manualWalletInput.trim()
-            if (clean) {
-              onClearInspectedWallet()
-              setPreviewSample(false)
-              setManualWalletQuery(clean)
-            }
-          }}
-        >
-          <Text style={styles.primaryBtnText}>Look up</Text>
-        </Pressable>
-      </View>
+      <View style={workspaceStyles.panel}>
+        <SectionHeading title="Wallet lookup" detail="Read-only inspection. No connection required." />
+        <View style={styles.walletSearchRow}>
+          <UserSearch size={15} color={theme.textDisabled} strokeWidth={2.4} />
+          <TextInput
+            placeholder="Inspect wallet address or .skr"
+            placeholderTextColor={theme.textMuted}
+            value={manualWalletInput}
+            onChangeText={setManualWalletInput}
+            onSubmitEditing={() => {
+              const clean = manualWalletInput.trim()
+              if (clean) {
+                onClearInspectedWallet()
+                setPreviewSample(false)
+                setManualWalletQuery(clean)
+              }
+            }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={styles.walletInput}
+          />
+          <Pressable
+            style={styles.walletGoBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Inspect the entered wallet address"
+            onPress={() => {
+              const clean = manualWalletInput.trim()
+              if (clean) {
+                onClearInspectedWallet()
+                setPreviewSample(false)
+                setManualWalletQuery(clean)
+              }
+            }}
+          >
+            <Text style={styles.primaryBtnText}>Look up</Text>
+          </Pressable>
+        </View>
 
-      {inspectedWallet || manualWalletQuery ? (
-        <Pressable
-          style={[styles.previewToggle, { borderColor: theme.purple, backgroundColor: theme.purpleBg }]}
-          accessibilityRole="button"
-          accessibilityLabel="Return to the connected wallet"
-          onPress={() => {
-            onClearInspectedWallet()
-            setManualWalletQuery(null)
-            setManualWalletInput('')
-          }}
-        >
-          <Text style={[styles.previewToggleText, { color: '#D7B5FF', fontWeight: '700' }]}>
-            Inspecting Wallet ({(inspectedWallet ?? manualWalletQuery ?? '').slice(0, 12)}...) • Tap to return
-          </Text>
-        </Pressable>
-      ) : (
-        <Pressable
-          style={styles.previewToggle}
-          accessibilityRole="button"
-          accessibilityLabel={previewSample ? 'Return to the connected wallet' : 'View a sample active wallet'}
-          onPress={() => setPreviewSample((v) => !v)}
-        >
-          <Text style={styles.previewToggleText}>
-            {previewSample
-              ? 'Viewing Sample Active Wallet (Read-Only) • Tap to return'
-              : 'Wallet empty? Tap to Preview Sample Active Wallet (Read-Only)'}
-          </Text>
-        </Pressable>
-      )}
+        {inspectedWallet || manualWalletQuery ? (
+          <Pressable
+            style={[styles.previewToggle, { borderColor: theme.purple, backgroundColor: theme.purpleBg }]}
+            accessibilityRole="button"
+            accessibilityLabel="Return to the connected wallet"
+            onPress={() => {
+              onClearInspectedWallet()
+              setManualWalletQuery(null)
+              setManualWalletInput('')
+            }}
+          >
+            <Text style={[styles.previewToggleText, { color: '#D7B5FF', fontWeight: '700' }]}>
+              Inspecting Wallet ({(inspectedWallet ?? manualWalletQuery ?? '').slice(0, 12)}...) • Tap to return
+            </Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            style={styles.previewToggle}
+            accessibilityRole="button"
+            accessibilityLabel={previewSample ? 'Return to the connected wallet' : 'View a sample active wallet'}
+            onPress={() => setPreviewSample((v) => !v)}
+          >
+            <Text style={styles.previewToggleText}>
+              {previewSample
+                ? 'Viewing Sample Active Wallet (Read-Only) • Tap to return'
+                : 'Wallet empty? Tap to Preview Sample Active Wallet (Read-Only)'}
+            </Text>
+          </Pressable>
+        )}
+      </View>
 
       {loading ? (
         <View style={styles.card}>
@@ -358,9 +307,7 @@ export function WalletTab({
             <Text style={styles.bigBalance}>
               ${walletData.portfolio.totalValueUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}
             </Text>
-            <Text style={styles.portSub}>
-              {walletData.skrDomain ?? 'Solana wallet'} · {isDevnet ? 'Devnet' : 'Mainnet'}
-            </Text>
+            <Text style={styles.portSub}>{walletData.skrDomain ?? 'Solana wallet'} / Mainnet portfolio data</Text>
             <View style={styles.pnlRow}>
               <View style={styles.pnlTile}>
                 <Text style={styles.pnlLabel}>REALISED</Text>
@@ -368,8 +315,7 @@ export function WalletTab({
                   style={[
                     styles.pnlValue,
                     {
-                      color:
-                        (walletData.portfolio.realisedPnlUsd ?? 0) >= 0 ? theme.emerald : theme.red,
+                      color: (walletData.portfolio.realisedPnlUsd ?? 0) >= 0 ? theme.emerald : theme.red,
                     },
                   ]}
                 >
@@ -382,10 +328,7 @@ export function WalletTab({
                   style={[
                     styles.pnlValue,
                     {
-                      color:
-                        (walletData.portfolio.unrealisedPnlUsd ?? 0) >= 0
-                          ? theme.emerald
-                          : theme.red,
+                      color: (walletData.portfolio.unrealisedPnlUsd ?? 0) >= 0 ? theme.emerald : theme.red,
                     },
                   ]}
                 >
@@ -416,23 +359,42 @@ export function WalletTab({
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Holdings ({walletData.holdings.length})</Text>
-            {walletData.holdings.length === 0 ? (
+            <Text style={styles.sectionTitle}>
+              Holdings ({visibleHoldings.length}/{allHoldings.length})
+            </Text>
+            <View style={workspaceStyles.row}>
+              <Text style={[workspaceStyles.body, { flex: 1 }]}>Hide unpriced tokens</Text>
+              <Switch
+                testID="wallet-hide-unpriced"
+                accessibilityLabel="Hide unpriced tokens"
+                value={hideUnpriced}
+                onValueChange={setHideUnpriced}
+                trackColor={{ true: theme.accentStroke }}
+              />
+            </View>
+            {hideUnpriced && unpricedCount > 0 ? (
+              <Text style={styles.muted}>{unpricedCount} without a price hidden. Turn off the filter to see them.</Text>
+            ) : null}
+            {visibleHoldings.length === 0 ? (
               <Text style={styles.muted}>
-                No priced Solana holdings found for this wallet.
+                {allHoldings.length > 0
+                  ? 'None of the reported holdings have a price.'
+                  : 'No holdings reported for this wallet.'}
               </Text>
             ) : (
-              walletData.holdings.slice(0, 12).map((h) => {
+              visibleHoldings.map((h) => {
+                const priced = hasHoldingPrice(h)
                 const { tone, badge } = holdingTagStyle(h.riskTag)
                 return (
                   <TokenRow
                     key={`${h.address}-${h.symbol}`}
-                    symbol={h.symbol}
-                    meta={h.name}
-                    price={`$${h.valueUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
-                    changePct={h.priceChange24hPct}
-                    badge={badge}
-                    tone={tone}
+                    {...walletHoldingIdentity(h)}
+                    price={
+                      priced ? `$${h.valueUsd.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : 'No price'
+                    }
+                    changePct={priced ? h.priceChange24hPct : null}
+                    badge={priced ? badge : 'UNPRICED'}
+                    tone={priced ? tone : 'neutral'}
                     onPress={() => {
                       if (h.address && h.address.length >= 32) onSelectToken(h.address)
                     }}
@@ -472,17 +434,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     gap: 10,
   },
-  heroGlow: {
-    position: 'absolute',
-    top: -80,
-    right: -60,
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    backgroundColor: 'rgba(61,220,151,0.10)',
-  },
   heroTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  heroKicker: { color: theme.emerald, fontSize: 9.5, fontWeight: '800', letterSpacing: 1.4 },
+  heroKicker: { color: theme.purpleText, fontSize: 9.5, fontWeight: '800', letterSpacing: 1.4 },
   badgeLine: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -526,7 +479,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   walletGoBtn: {
-    backgroundColor: theme.emerald,
+    backgroundColor: theme.accentWash,
     borderRadius: 10,
     paddingHorizontal: 13,
     height: 38,
@@ -537,13 +490,16 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     gap: 7,
-    backgroundColor: theme.emerald,
-    borderRadius: 12,
+    backgroundColor: theme.accentWash,
+    borderColor: theme.accentStroke,
+    borderWidth: 1,
+    borderRadius: 11,
     paddingVertical: 12,
+    paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryBtnText: { color: theme.inkOnAccent, fontWeight: '800', fontSize: 13 },
+  primaryBtnText: { color: theme.text, fontWeight: '800', fontSize: 13 },
   secondaryBtn: {
     flex: 1,
     flexDirection: 'row',

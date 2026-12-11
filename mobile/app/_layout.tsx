@@ -15,12 +15,14 @@ export default function RootLayout() {
 
   // Report JS errors that reach RN's global handler (non-fatal ones never show).
   useEffect(() => {
-    const errorUtils = (globalThis as unknown as {
-      ErrorUtils?: {
-        getGlobalHandler?: () => (error: unknown, isFatal?: boolean) => void
-        setGlobalHandler?: (handler: (error: unknown, isFatal?: boolean) => void) => void
+    const errorUtils = (
+      globalThis as unknown as {
+        ErrorUtils?: {
+          getGlobalHandler?: () => (error: unknown, isFatal?: boolean) => void
+          setGlobalHandler?: (handler: (error: unknown, isFatal?: boolean) => void) => void
+        }
       }
-    }).ErrorUtils
+    ).ErrorUtils
     if (!errorUtils?.setGlobalHandler) return
     const previous = errorUtils.getGlobalHandler?.()
     errorUtils.setGlobalHandler((error, isFatal) => {
