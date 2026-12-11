@@ -4,6 +4,7 @@ import * as WebBrowser from 'expo-web-browser'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   Pressable,
   RefreshControl,
@@ -27,6 +28,8 @@ import { TokenRow } from '@/components/ui/token-row'
 import { theme } from '@/constants/theme'
 import { PageHeading, SectionHeading, workspaceStyles } from '@/components/ui/workspace-ui'
 import { CheckStart } from './check-start'
+import { SwapSheet } from '@/components/ui/swap-sheet'
+import { canSwapToken, type SwapOutcome } from '@/services/swap-handoff'
 import { loadRecentChecked, recordRecentChecked, type RecentCheckedToken } from '@/services/history-store'
 import {
   extractClipboardSolanaCandidate,
@@ -463,6 +466,34 @@ export function CheckTab({
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
   }
 
+  const [swapOpen, setSwapOpen] = useState(false)
+
+  // A safety app must not become a shortcut into a token it just flagged.
+  const handleSwapPress = () => {
+    if (!result) return
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    const honeypot = result.security.sellable === false
+    if (result.assessment.verdict === 'HIGH_RISK' || honeypot) {
+      Alert.alert(t('swap.riskTitle'), honeypot ? t('swap.honeypotBody') : t('swap.riskBody'), [
+        { text: t('swap.cancel'), style: 'cancel' },
+        { text: t('swap.continue'), style: 'destructive', onPress: () => setSwapOpen(true) },
+      ])
+      return
+    }
+    setSwapOpen(true)
+  }
+
+  const handleSwapOpened = (outcome: SwapOutcome) => {
+    if (!result || !outcome.ok) return
+    const message =
+      outcome.target === 'backpack'
+        ? t('swap.openedBackpack')
+        : outcome.target === 'seed-vault'
+          ? t('swap.openedSeedVault')
+          : t('swap.openedJupiter')
+    setActionBanner(message.replace('{symbol}', result.token.symbol))
+  }
+
   const handleCopyCa = () => {
     if (!result?.token.address) return
     Clipboard.setString(result.token.address)
@@ -776,6 +807,19 @@ export function CheckTab({
           ) : null}
 
           <View style={styles.utilityRow}>
+            {canSwapToken(result.token.address) ? (
+              <Pressable
+                testID="swap-button"
+                style={({ pressed }) => [styles.swapBtn, pressed && styles.swapBtnPressed]}
+                accessibilityRole="button"
+                accessibilityLabel={`${t('swap.button')} SOL to ${result.token.symbol}`}
+                onPress={handleSwapPress}
+              >
+                <Text style={styles.swapBtnText}>
+                  {'\u21C4'} {t('swap.button')}
+                </Text>
+              </Pressable>
+            ) : null}
             <Pressable
               style={styles.utilityBtn}
               accessibilityRole="button"
@@ -1260,6 +1304,14 @@ export function CheckTab({
 
           <Text style={styles.disclaimer}>{result.assessment.disclaimer}</Text>
           <Text style={styles.attribution}>{result.attribution}</Text>
+
+          <SwapSheet
+            visible={swapOpen}
+            mint={result.token.address}
+            symbol={result.token.symbol}
+            onClose={() => setSwapOpen(false)}
+            onOpened={handleSwapOpened}
+          />
         </View>
       ) : null}
 
@@ -1517,6 +1569,16 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   utilityBtnText: { color: theme.text, fontSize: 11, fontWeight: '700' },
+  swapBtn: {
+    backgroundColor: theme.emerald,
+    borderColor: theme.emeraldDeep,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  swapBtnPressed: { opacity: 0.8 },
+  swapBtnText: { color: theme.inkOnAccent, fontSize: 11, fontWeight: '800' },
   muted: { color: theme.textMuted, fontSize: 12 },
   bodyText: { color: theme.text, fontSize: 13 },
   verdictBanner: {
