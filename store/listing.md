@@ -45,7 +45,9 @@ on device and from our servers, with push notifications when it fires.
 PRIVACY
 No account, no private keys, no seed phrases. History and alerts stay on your
 device unless you arm server-side radar delivery, which only sends your Expo push
-token and the rules you created. See https://tapcheck-api.pages.dev/privacy
+token and the rules you created. Error reports carry only the error message and
+platform. TapCheck never asks your wallet to sign anything. See
+https://tapcheck-api.pages.dev/privacy
 
 Built for Solana Seeker. Market data by CoinGecko. TapCheck is a research tool,
 not financial advice.

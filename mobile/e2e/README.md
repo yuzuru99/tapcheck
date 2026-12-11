@@ -1,6 +1,6 @@
 # End-to-end tests
 
-For the current TapCheck screen and supported flows, use [Seeker acceptance and Fake Wallet smoke test](seeker-acceptance.md). The older notes below describe the original demo UI and are retained only as troubleshooting history.
+For the manual checklist on a real Seeker, see [Seeker acceptance and Fake Wallet smoke test](seeker-acceptance.md). This page covers the automated Fake Wallet run in [`fakewallet.sh`](fakewallet.sh), which drives the Wallet tab's authorization only: TapCheck never signs or sends a transaction.
 
 The Vitest suite mocks the Mobile Wallet Adapter transport, so it never proves the app can actually
 talk to a wallet. These tests do: the real app, on an emulator, handing off to a real wallet app and
@@ -53,8 +53,8 @@ Those paths are the point. The happy path breaks loudly; a swallowed rejection o
 promise is what actually ships. Every failure test asserts three things — the app stays unbound, it
 tells the user something went wrong, and it does not leak an unhandled rejection.
 
-Nothing here needs SOL. fakewallet's account is empty, and every flow the demo exposes works at a
-zero balance except sending a transaction, which is why sending is not covered.
+Nothing here needs SOL. fakewallet's account is empty, and TapCheck only asks for authorization of
+a public address, so every flow works at a zero balance.
 
 ## Testing against a real wallet
 
@@ -80,12 +80,10 @@ only for `text=` misses screens that are rich in `resource-id` and have almost n
 
 ## Timing
 
-Two windows close faster than you would expect, and both look like unrelated failures:
+One window closes faster than you would expect, and it looks like an unrelated failure:
 
 - **The association expires while the wallet is locked.** Unlock the wallet before starting a flow,
   not after the app asks for it.
-- **A transaction's blockhash expires in well under a minute.** Anything that screenshots, thinks,
-  then taps will miss it.
 
 This is why the tests are a script rather than a person clicking, and why each approve sequence runs
 without pausing in the middle.

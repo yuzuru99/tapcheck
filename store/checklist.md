@@ -23,9 +23,9 @@ Captions (English, ≤60 chars each):
 
 ## Icon & branding
 
-- [ ] 512×512 app icon (PNG, no alpha) — export from `mobile/assets/images/`
+- [ ] 512×512 app icon (PNG, no alpha) — export from `mobile/assets/images/tapcheck-icon.png`
 - [ ] 1024×500 feature graphic for the Play Store variant
-- [ ] Splash already ships in the app config (`assets/images/splash-icon.png`)
+- [x] Splash already ships in the app config (`assets/images/tapcheck-splash.png`)
 
 ## Store metadata
 

@@ -1545,9 +1545,10 @@ app.get('/privacy', (c) => {
 <html lang="en"><head><meta charset="utf-8"><title>TapCheck Privacy Policy</title></head>
 <body style="font-family:system-ui;max-width:720px;margin:40px auto;padding:0 16px;background:#0B0E14;color:#E6EDF3">
 <h1>TapCheck Privacy Policy</h1>
-<p>TapCheck does not collect private keys, seed phrases, or personal identity data. Wallet signing is performed exclusively inside your device's Mobile Wallet Adapter / Seed Vault Wallet.</p>
+<p>TapCheck does not collect private keys, seed phrases, or personal identity data. TapCheck never asks your wallet to sign a message or a transaction: Mobile Wallet Adapter / Seeker Connect is used only to share your public Solana address with the app.</p>
 <p>Public Solana addresses and token contract addresses you inspect are sent to the TapCheck proxy solely to fetch public market, liquidity, and PnL data from CoinGecko API and Solana RPC.</p>
 <p>Watchlist rules are stored locally. When closed-app alerts are configured and you allow notifications, the TapCheck server stores the active alert rules and an Expo push token to deliver those alerts. Removing all rules while push is connected removes the server registration.</p>
+<p>If the app hits an error, it may send an anonymous error report (the error name and message, capped in length, and the platform). Reports contain no wallet address, device identifier, or account data.</p>
 </body></html>`);
 });
 
