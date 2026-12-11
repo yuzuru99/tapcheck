@@ -11,7 +11,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://tapcheck-api.pages.dev"
-      }
+      },
+      "environment": "development"
     },
     "preview": {
       "distribution": "internal",
@@ -20,7 +21,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://tapcheck-api.pages.dev"
-      }
+      },
+      "environment": "preview"
     },
     "dapp-store": {
       "distribution": "store",
@@ -29,7 +31,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://tapcheck-api.pages.dev"
-      }
+      },
+      "environment": "production"
     }
   }
 }
