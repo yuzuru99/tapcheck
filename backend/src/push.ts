@@ -17,7 +17,7 @@ export interface ExpoPushMessage {
   title: string;
   body: string;
   sound: 'default';
-  data: { type: 'radar_alert'; tokenAddress: string; ruleId: string };
+  data: { type: 'radar_alert'; tokenAddress: string; ruleId: string; symbol: string };
   channelId: string;
 }
 
@@ -31,17 +31,27 @@ export function buildPushMessages(token: string, alerts: FiredAlert[]): ExpoPush
     title: `${alert.symbol} radar alert`,
     body: alert.message,
     sound: 'default' as const,
-    data: { type: 'radar_alert' as const, tokenAddress: alert.tokenAddress, ruleId: alert.ruleId },
+    data: { type: 'radar_alert' as const, tokenAddress: alert.tokenAddress, ruleId: alert.ruleId, symbol: alert.symbol },
     channelId: ANDROID_CHANNEL_ID,
   }));
 }
 
-/** Accepted ticket indices; acceptance is not confirmation of device delivery. */
-export async function sendExpoPush(
+export interface PushTicketResult {
+  ok: boolean;
+  /** Expo says the token no longer belongs to an installed app. */
+  deviceNotRegistered: boolean;
+}
+
+/**
+ * One result per message, in order. A failed request yields all-not-ok results
+ * so the caller retries next run; acceptance is not confirmation of delivery.
+ */
+export async function sendExpoPushTickets(
   messages: ExpoPushMessage[],
   accessToken?: string,
   fetcher: typeof fetch = fetch
-): Promise<number[]> {
+): Promise<PushTicketResult[]> {
+  const failed = messages.map(() => ({ ok: false, deviceNotRegistered: false }));
   if (messages.length === 0) return [];
   try {
     const res = await fetcher(EXPO_PUSH_ENDPOINT, {
@@ -52,17 +62,35 @@ export async function sendExpoPush(
       },
       body: JSON.stringify(messages),
       signal: AbortSignal.timeout(15_000),
-      redirect: 'error',
+      // Cloudflare's runtime throws on redirect: 'error' unless the Pages project
+      // sets the fetch_redirect_error flag, which silently failed every push.
+      // 'manual' works everywhere; a redirect is then just a non-ok response.
+      redirect: 'manual',
     });
-    if (!res.ok) return [];
+    if (!res.ok) return failed;
     const payload = await res.json() as { data?: unknown };
-    if (!Array.isArray(payload?.data)) return [];
-    return payload.data.slice(0, messages.length).flatMap((ticket, index) =>
-      ticket?.status === 'ok' && typeof ticket.id === 'string' ? [index] : []
-    );
+    if (!Array.isArray(payload?.data)) return failed;
+    return messages.map((_, index) => {
+      const ticket = (payload.data as Array<Record<string, unknown> | null>)[index];
+      const details = ticket?.details as { error?: unknown } | undefined;
+      return {
+        ok: ticket?.status === 'ok' && typeof ticket.id === 'string',
+        deviceNotRegistered: ticket?.status === 'error' && details?.error === 'DeviceNotRegistered',
+      };
+    });
   } catch {
-    return [];
+    return failed;
   }
+}
+
+/** Accepted ticket indices; acceptance is not confirmation of device delivery. */
+export async function sendExpoPush(
+  messages: ExpoPushMessage[],
+  accessToken?: string,
+  fetcher: typeof fetch = fetch
+): Promise<number[]> {
+  const tickets = await sendExpoPushTickets(messages, accessToken, fetcher);
+  return tickets.flatMap((ticket, index) => (ticket.ok ? [index] : []));
 }
 
 /** Alerts are only pushed for rules that actually fired. */
