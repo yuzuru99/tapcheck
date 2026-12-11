@@ -121,7 +121,8 @@
             "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); *; }\n-keep class androidx.work.** { *; }\n-keep class expo.modules.shareintent.** { *; }\n-keep class com.solanamobile.** { *; }\n-keep class com.solana.** { *; }\n-keep class com.margelo.nitro.** { *; }\n-keep class com.quickbase64.** { *; }"
           }
         }
-      ]
+      ],
+      "./plugins/with-release-signing"
     ],
     "experiments": {
       "reactCompiler": true,

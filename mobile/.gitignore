@@ -51,3 +51,6 @@ app-example
 # generated native folders
 /ios
 /android
+# EAS credentials downloads (keystore + passwords)
+credentials.json
+/credentials/

@@ -28,3 +28,5 @@ Thumbs.db
 google-services.json
 GoogleService-Info.plist
 _secrets/
+# EAS credentials downloads (keystore + passwords)
+credentials.json
