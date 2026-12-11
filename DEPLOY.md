@@ -15,6 +15,7 @@ cd D:\Hermes-Project\trading\tapcheck\backend
 
 npm run build
 npm test
+npx wrangler deploy --config rate-limiter/wrangler.toml   # rate limiter global; WAJIB sebelum deploy Pages
 npm run deploy
 ```
 
@@ -62,8 +63,9 @@ APK release `arm64-v8a` di-compile di cloud EAS dengan `EXPO_PUBLIC_API_URL=http
 
 ## Catatan perubahan terakhir (tambahan saja — alur A–D di atas tidak berubah)
 
-- `backend/src/worker.ts`: rate limiter 3 tingkat — binding native `RATE_LIMITER` → `RATE_LIMIT_KV` → in-memory. **Tidak menambah langkah deploy**; `npm run deploy` sudah membawanya.
+- (Lama, digantikan 11 Des) `backend/src/worker.ts`: rate limiter 3 tingkat — binding native `RATE_LIMITER` → `RATE_LIMIT_KV` → in-memory.
 - Entry deploy tetap: `functions/[[route]].ts` → `handle(app)` dari `src/worker.ts`.
-- Sudah diuji lokal pakai `wrangler pages dev`: 70 request → 60×200 lalu 10×429.
-- Opsional, di luar alur: binding `RATE_LIMITER` tidak tersedia di Pages. Kalau mau limit lintas-isolate, tambah KV namespace `RATE_LIMIT_KV` lewat Dashboard → project `tapcheck-api` → Settings → Bindings. Tanpa itu limiter turun ke in-memory dan API tetap normal.
+- (Lama) Diuji lokal: 70 request → 60×200 lalu 10×429. Diganti 11 Des, lihat catatan di bawah.
+- (Lama) Binding `RATE_LIMITER` tidak tersedia di Pages, dan `RATE_LIMIT_KV` menghabiskan kuota tulis KV; keduanya diganti Durable Object (lihat catatan 11 Des).
 - 11 Des: perbaikan backend yang **wajib di-deploy** (`npm run deploy`) — push Expo tidak lagi memakai `redirect: 'error'` (sebelumnya semua push app-tertutup gagal di Cloudflare), radar RWA memakai pencocokan yang sama dengan kartu Check, cron scan dibatch + rotasi mint, registrasi push ber-TTL 30 hari dan dihapus saat `DeviceNotRegistered`, wallet/`.skr` yang di-inspect dijawab `IS_WALLET`. Detail: `design/FEATURE-GAPS.md`.
+- 11 Des: rate limiter produksi sekarang global lewat Durable Object di Worker `tapcheck-rate-limiter` (`backend/rate-limiter/`), 120 req/menit per IP (ruang untuk banyak HP di balik satu IP CGNAT operator), tanpa tulis KV. Deploy Worker itu sebelum `npm run deploy`. Diuji di workerd lokal: 125 request dari satu IP → 120×lolos, 5×429 dengan `Retry-After`; IP lain tetap lolos; kalau Worker limiter mati, API tetap jalan (turun ke limiter per-isolate). Rute cron `/api/watch/scan` dikecualikan.

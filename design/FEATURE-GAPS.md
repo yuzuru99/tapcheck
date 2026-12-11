@@ -8,7 +8,7 @@ Audit pertama 7 Des 2026, status diperbarui 11 Des 2026 dengan cek ulang ke kode
 |---|-------------|---------------|----------------|
 | 1 | Radar cuma tombol "Scan now" manual, tanpa notifikasi | **Selesai** | Sweep foreground tiap 5 menit + saat app aktif lagi (`mobile/services/radar-task.ts`), notifikasi lokal (`radar-notifications.ts`), push saat app tertutup lewat cron Worker `backend/radar-scheduler/` → `/api/watch/scan` (cooldown 30 menit per rule). Tanpa WorkManager. |
 | 2 | Tombol "1-Tap Swap via Jupiter" bukan swap | **Selesai** | Label swap sudah tidak ada. App sepenuhnya read-only: wallet provider tidak lagi punya fungsi sign/send (dijaga test `components/seeker-wallet-provider.test.ts`), demo signing template dan `@solana-program/memo` dihapus. |
-| 3 | Rate limit hanya in-memory per isolate | **Sebagian** | Limiter 3 tingkat sudah ada (`RATE_LIMITER` → `RATE_LIMIT_KV` → in-memory, `backend/src/worker.ts`), tapi kedua binding masih dikomentari di `wrangler.toml`, jadi produksi masih jalan di tingkat in-memory. Cache TTL per endpoint tetap menahan pemakaian kuota CoinGecko. Untuk mengaktifkan: buat KV `TAPCHECK_RATE_LIMIT` dan bind sebagai `RATE_LIMIT_KV` (perhatikan kuota tulis KV gratis 1.000/hari). |
+| 3 | Rate limit hanya in-memory per isolate | **Selesai** | Durable Object global di Worker `tapcheck-rate-limiter` (Pages tidak bisa mendefinisikan DO sendiri), 120 req/menit per IP, tanpa tulis KV, fail-open ke limiter per-isolate. Diverifikasi di workerd: 120 lolos, ke-121+ dapat 429 + `Retry-After` |
 | 4 | Belum ada repo, APK, LICENSE, CI, screenshot, video | **Sebagian** | Repo git, `LICENSE`, CI (`.github/workflows/ci.yml` + secrets guard) dan APK EAS sudah ada. Sisa: push repo publik, GitHub Release APK, video demo, screenshot. |
 
 ## P1 — fitur yang bikin app terasa utuh
@@ -31,7 +31,7 @@ Audit pertama 7 Des 2026, status diperbarui 11 Des 2026 dengan cek ulang ke kode
 | 13 | i18n ID/EN | **Selesai** | `services/i18n.ts` (`id` / `en`) |
 | 14 | Benefit SGT tidak kelihatan | **Selesai** | Kuota 5 vs 25 watcher dengan progress bar "X of Y watchers" di Radar, badge SGT di Wallet |
 | 15 | Observability | Sebagian | Error report ringan ke `/api/telemetry` (tanpa ID user). Belum ada uptime monitor |
-| 16 | CI + test | **Selesai** | CI backend + mobile + secrets guard. Backend 90 test + scheduler 2, mobile 64 test (Vitest) + Maestro + Fake Wallet e2e |
+| 16 | CI + test | **Selesai** | CI backend + mobile + secrets guard. Backend 95 test + scheduler 2 + rate limiter 3, mobile 64 test (Vitest) + Maestro + Fake Wallet e2e |
 | 17 | Aset masih template | **Selesai** | Ikon/splash `tapcheck-*.png`; aset React/Expo template dihapus |
 | 18 | Compare mode | **Selesai** | `app/compare.tsx` |
 | 19 | Metadata project template | **Selesai** | `displayName: TapCheck` + deskripsi proyek di `mobile/package.json` |
@@ -67,4 +67,4 @@ Audit pertama 7 Des 2026, status diperbarui 11 Des 2026 dengan cek ulang ke kode
 1. Push repo publik + GitHub Release APK.
 2. Video demo ≤3 menit yang menunjukkan wallet flow.
 3. Screenshot untuk README / store (`store/checklist.md`).
-4. Opsional: aktifkan `RATE_LIMIT_KV` (P0-3).
+4. Deploy Worker `tapcheck-rate-limiter` sebelum deploy Pages (lihat DEPLOY.md).
