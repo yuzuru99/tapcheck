@@ -1,0 +1,7 @@
+# Keep every text file LF in the repo and in working trees, including on Windows.
+# Shell scripts break with CRLF ($'\r': command not found).
+* text=auto eol=lf
+*.sh text eol=lf
+*.png binary
+*.jpg binary
+*.apk binary
