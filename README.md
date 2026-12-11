@@ -14,7 +14,7 @@ TapCheck is a native Android app scaffolded from Solana Mobile's official `expo-
 
 ### Core Screens (Single-Phone Workflow)
 1. **Instant Check (2-Mode Engine):**
-   - **Clipboard Auto-Detect, Ticker Search & Deep-Link URL Handling (`ACTION_VIEW`):** Copy any Solana mint/pool CA, DexScreener/Pump.fun/Solscan URL, ticker (`NVDAx`, `BONK`), or `.skr` domain on your phone and inspect in one tap.
+   - **Clipboard Auto-Detect, Ticker Search & Deep-Link URL Handling (`ACTION_VIEW`):** Copy or share any Solana mint/pool CA, a DexScreener, Pump.fun, Solscan, GMGN, Photon, Jupiter or Birdeye link, ticker (`NVDAx`, `BONK`), or `.skr` domain on your phone and inspect in one tap. A pasted wallet address or `.skr` name opens straight in the Wallet tab.
    - **Long-Tail Safety & GMGN-Style Memecoin Intel Mode:** Evaluates `mint_authority`, `freeze_authority`, `gt_score`, pool age, liquidity depth, non-LP top-10 holder concentration, developer wallet holding %, **same-block multi-wallet buy bursts**, **equal-balance holder clusters**, and **Smart Wallets (Top Traders PnL)** — triggering native Android **Haptic Error Feedback** on `HIGH_RISK` or `BUNDLE SIGNAL: HIGH`, with 1-tap wallet inspection.
    - **RWA / Tokenized Stock Fair-Price Mode:** Automatically detects verified CoinGecko RWA & issuer-managed assets (blocking unverified ticker-spoofed scam tokens while avoiding false-positive rug warnings on regulated authorities) and displays a **Fair-Price Spread Meter** (`Solana Pool Price` vs `Market Reference Price`).
    - **Read-only on Mainnet:** Check analyzes public Solana data without swapping or signing transactions.

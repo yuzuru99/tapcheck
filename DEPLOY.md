@@ -20,6 +20,14 @@ npm run deploy
 
 Verifikasi: https://tapcheck-api.pages.dev/health → `ok: true`, `coingeckoConfigured: true`; cek juga `/privacy` dan `/terms`.
 
+Verifikasi lengkap (Python 3.9+, tanpa dependency):
+
+```powershell
+python ..\scripts\smoke_public_api.py
+```
+
+Semua baris harus `PASS`. Setelah deploy terbaru, `inspect a wallet` harus `IS_WALLET redirect` dan `radar check` harus `RWA radar ok`.
+
 For closed-app Radar alerts, follow the [Radar push activation runbook](radar-push-setup.md). The standard APK is foreground-only unless Firebase is configured.
 
 ## B. Preview UI di browser (sebelum build APK)
@@ -58,3 +66,4 @@ APK release `arm64-v8a` di-compile di cloud EAS dengan `EXPO_PUBLIC_API_URL=http
 - Entry deploy tetap: `functions/[[route]].ts` → `handle(app)` dari `src/worker.ts`.
 - Sudah diuji lokal pakai `wrangler pages dev`: 70 request → 60×200 lalu 10×429.
 - Opsional, di luar alur: binding `RATE_LIMITER` tidak tersedia di Pages. Kalau mau limit lintas-isolate, tambah KV namespace `RATE_LIMIT_KV` lewat Dashboard → project `tapcheck-api` → Settings → Bindings. Tanpa itu limiter turun ke in-memory dan API tetap normal.
+- 11 Des: perbaikan backend yang **wajib di-deploy** (`npm run deploy`) — push Expo tidak lagi memakai `redirect: 'error'` (sebelumnya semua push app-tertutup gagal di Cloudflare), radar RWA memakai pencocokan yang sama dengan kartu Check, cron scan dibatch + rotasi mint, registrasi push ber-TTL 30 hari dan dihapus saat `DeviceNotRegistered`, wallet/`.skr` yang di-inspect dijawab `IS_WALLET`. Detail: `design/FEATURE-GAPS.md`.

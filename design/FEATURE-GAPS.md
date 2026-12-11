@@ -21,7 +21,7 @@ Audit pertama 7 Des 2026, status diperbarui 11 Des 2026 dengan cek ulang ke kode
 | 8 | Tidak ada alert log | **Selesai** | Log tersimpan di AsyncStorage (`tapcheck.radar.alertlog.v1`), tampil di Radar |
 | 9 | Tanpa offline cache | **Selesai** | `services/inspect-cache.ts` menyimpan hasil inspect terakhir per token |
 | 10 | Tidak ada Share | **Selesai** | Share hasil inspect (`check-tab.tsx`, `Share.share`) + menerima share dari app lain (`expo-share-intent`) |
-| 11 | Deep link host kurang | Sebagian | Ditangkap: dexscreener, pump.fun, solscan, gmgn.ai, photon. Belum: jup.ag, birdeye.so (parser backend sudah paham link jup.ag) |
+| 11 | Deep link host kurang | **Selesai** | Ditangkap: dexscreener, pump.fun, solscan, gmgn.ai, photon, jup.ag/tokens, birdeye.so/token. Alamat wallet / `.skr` yang di-paste di Check langsung dibuka di tab Wallet |
 | 12 | Tidak ada watchlist token non-alert | Terbuka | History + Compare menggantikan sebagian |
 
 ## P2 — poles
@@ -31,10 +31,28 @@ Audit pertama 7 Des 2026, status diperbarui 11 Des 2026 dengan cek ulang ke kode
 | 13 | i18n ID/EN | **Selesai** | `services/i18n.ts` (`id` / `en`) |
 | 14 | Benefit SGT tidak kelihatan | **Selesai** | Kuota 5 vs 25 watcher dengan progress bar "X of Y watchers" di Radar, badge SGT di Wallet |
 | 15 | Observability | Sebagian | Error report ringan ke `/api/telemetry` (tanpa ID user). Belum ada uptime monitor |
-| 16 | CI + test | **Selesai** | CI backend + mobile + secrets guard. Backend 73 test + scheduler 2, mobile 56 test (Vitest) + Maestro + Fake Wallet e2e |
+| 16 | CI + test | **Selesai** | CI backend + mobile + secrets guard. Backend 90 test + scheduler 2, mobile 64 test (Vitest) + Maestro + Fake Wallet e2e |
 | 17 | Aset masih template | **Selesai** | Ikon/splash `tapcheck-*.png`; aset React/Expo template dihapus |
 | 18 | Compare mode | **Selesai** | `app/compare.tsx` |
 | 19 | Metadata project template | **Selesai** | `displayName: TapCheck` + deskripsi proyek di `mobile/package.json` |
+
+## Bug yang ditemukan & diperbaiki 11 Des
+
+| Bug | Dampak | Perbaikan |
+|-----|--------|-----------|
+| Push Expo memakai `fetch(..., { redirect: 'error' })` di Pages tanpa flag `fetch_redirect_error` | Runtime Cloudflare melempar error → **setiap push alert app-tertutup gagal di produksi** | `redirect: 'manual'` + test regresi; diverifikasi di workerd lokal ke server Expo asli |
+| Radar RWA spread memakai pencocokan RWA berbeda dari kartu Check | Rule "RWA spread" tidak pernah bisa bunyi untuk xStock (NVDAx: "reference spread unavailable") | Modul bersama `backend/src/rwaMatch.ts`; diverifikasi data asli: NVDAx radar = kartu (0,69%), TSLAx terpicu |
+| Cron scan: satu request Expo per user + fetch per mint tanpa batas | Melewati batas 50 subrequest Cloudflare free di ±30 user | Push dibatch (≤100/request), maks 30 mint per run dengan rotasi |
+| Token push dari app yang sudah di-uninstall tidak pernah dihapus | KV dan kuota CoinGecko terbuang selamanya | Hapus saat Expo bilang `DeviceNotRegistered` + TTL registrasi 30 hari |
+| Sinkron push tiap app dibuka selalu menulis KV | Kuota tulis KV gratis (1.000/hari) cepat habis | Registrasi yang sama tidak ditulis ulang (refresh TTL tiap 3 hari) |
+| Wallet >40 token dipotong sebelum diurutkan | Holding bernilai besar bisa hilang dari daftar | Urutkan nilai dulu, baru ambil 40 teratas |
+| Error 404/400 di Check dianggap offline | Muncul hasil cache lama berlabel "offline" | Hanya error jaringan/5xx yang memakai cache |
+| Request API tanpa timeout | Spinner bisa berputar selamanya di sinyal jelek | Timeout 30 detik |
+| Sweep radar meminta izin notifikasi | Dialog izin muncul tiba-tiba | Sweep hanya cek izin; meminta izin tetap lewat tombol di Radar |
+| Tap notifikasi radar hanya membuka home | User harus mencari token sendiri | Tap membuka token terkait (cold start & app jalan) |
+| Push server tidak masuk alert log, bisa dobel dengan notifikasi lokal | Log tidak lengkap, alert ganda saat app terbuka | Push dicatat ke log + cooldown bersama |
+| Permission storage ikut di manifest | Permission tak perlu saat review dApp Store | `READ/WRITE_EXTERNAL_STORAGE` diblokir |
+| `scripts/smoke_public_api.py` mengimpor modul `qualia` yang tidak ada + `curl.exe` | Smoke test tidak bisa jalan | Ditulis ulang, stdlib saja, exit code non-zero saat gagal |
 
 ## Yang sudah bagus — jangan diutak-atik
 
