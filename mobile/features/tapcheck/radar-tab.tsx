@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics'
 import { ArrowUpRight, BellRing, Radar, Trash2 } from 'lucide-react-native'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { Pill } from '@/components/ui/pill'
 import { Segmented } from '@/components/ui/segmented'
@@ -13,6 +13,7 @@ import {
   hasRadarNotificationPermission,
   loadAlertLog,
   notifyRadarTriggers,
+  syncDeliveredRadarAlerts,
   type RadarAlertLogEntry,
 } from '@/services/radar-notifications'
 import { startRadarSweep } from '@/services/radar-task'
@@ -107,12 +108,17 @@ export function RadarTab({
     }
   }, [rules])
 
+  // Scan once per header refresh, not again every time a rule is added or removed.
+  const handledRefresh = useRef(refreshNonce)
   useEffect(() => {
-    if (refreshNonce > 0 && rules.length > 0) void handleScanNow()
+    if (refreshNonce === handledRefresh.current) return
+    handledRefresh.current = refreshNonce
+    if (rules.length > 0) void handleScanNow()
   }, [handleScanNow, refreshNonce, rules.length])
 
   useEffect(() => {
     void (async () => {
+      await syncDeliveredRadarAlerts()
       setAlertLog(await loadAlertLog())
       setForegroundChecksOn(await startRadarSweep())
     })()

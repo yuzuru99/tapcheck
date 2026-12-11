@@ -36,4 +36,10 @@ describe('rewriteIncomingSystemPath', () => {
     expect(rewriteIncomingSystemPath('https://gmgn.ai/sol/token/', 42)).toBe('/')
     expect(rewriteIncomingSystemPath('', 42)).toBe('/')
   })
+
+  it('rewrites Jupiter and Birdeye token pages to the inspector', () => {
+    const mint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    expect(rewriteIncomingSystemPath(`https://jup.ag/tokens/${mint}`, 7)).toBe(`/?q=${mint}&t=7`)
+    expect(rewriteIncomingSystemPath(`https://birdeye.so/token/${mint}?chain=solana`, 7)).toBe(`/?q=${mint}&t=7`)
+  })
 })

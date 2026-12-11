@@ -122,6 +122,7 @@ export default function HomeScreen() {
       const candidate = extractClipboardSolanaCandidate(url)
       if (candidate) {
         setExternalQuery(candidate)
+        setInspectedWallet(null)
         setTab('check')
       }
     }

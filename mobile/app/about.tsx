@@ -1,3 +1,4 @@
+import Constants from 'expo-constants'
 import * as WebBrowser from 'expo-web-browser'
 import { useRouter } from 'expo-router'
 import React from 'react'
@@ -11,7 +12,8 @@ import { t, useLang, type Lang } from '@/services/i18n'
 import { AppConfig } from '@/constants/app-config'
 import { radius, space, theme, type as typeScale, type Tone } from '@/constants/theme'
 
-const APP_VERSION = '1.0.0'
+/** Read from app.json so the About screen never disagrees with the installed build. */
+const APP_VERSION = Constants.expoConfig?.version ?? '1.0.0'
 
 const PILLARS: { icon: React.ReactNode; tone: Tone; title: string; body: string }[] = [
   {

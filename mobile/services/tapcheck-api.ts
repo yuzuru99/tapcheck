@@ -227,19 +227,63 @@ export function extractClipboardSolanaCandidate(text: string): string | null {
   return null
 }
 
-async function fetchProxyJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${AppConfig.apiBaseUrl}${path}`, {
-    ...init,
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  })
-  const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
-  if (!res.ok) {
-    throw new Error(body.message ?? body.error ?? `Proxy HTTP ${res.status}`)
+/** The proxy answered with an error: a real answer, not a connectivity problem. */
+export class ProxyError extends Error {
+  readonly status: number
+  readonly code: string | null
+  readonly body: Record<string, unknown>
+
+  constructor(status: number, body: Record<string, unknown>) {
+    const message = typeof body.message === 'string' ? body.message : null
+    const code = typeof body.error === 'string' ? body.error : null
+    super(message ?? code ?? `Proxy HTTP ${status}`)
+    this.name = 'ProxyError'
+    this.status = status
+    this.code = code
+    this.body = body
   }
+}
+
+/** Network failure, timeout or a 5xx: the cached copy is the honest fallback. */
+export function isConnectivityError(err: unknown): boolean {
+  return !(err instanceof ProxyError) || err.status >= 500
+}
+
+/** Wallet address the proxy redirected an inspect to, if any (`.skr` name or a pasted wallet). */
+export function walletRedirect(err: unknown): string | null {
+  if (!(err instanceof ProxyError) || err.code !== 'IS_WALLET') return null
+  const skr = err.body.skrDomain
+  const address = err.body.walletAddress
+  if (typeof skr === 'string' && skr) return skr
+  return typeof address === 'string' && address ? address : null
+}
+
+export const PROXY_TIMEOUT_MS = 30_000
+
+async function fetchProxyJson<T>(path: string, init?: RequestInit): Promise<T> {
+  // React Native's fetch never times out on its own; a dead connection would spin forever.
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS)
+  let res: Response
+  try {
+    res = await fetch(`${AppConfig.apiBaseUrl}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        ...(init?.headers ?? {}),
+      },
+    })
+  } catch (err) {
+    if (controller.signal.aborted)
+      throw new Error('The TapCheck server took too long to answer. Check your connection.')
+    throw err
+  } finally {
+    clearTimeout(timeout)
+  }
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>
+  if (!res.ok) throw new ProxyError(res.status, body)
   return body as T
 }
 

@@ -2,7 +2,7 @@
   "expo": {
     "name": "TapCheck",
     "slug": "tapcheck",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/tapcheck-icon.png",
     "scheme": "tapcheck",
@@ -16,7 +16,11 @@
         "foregroundImage": "./assets/images/tapcheck-adaptive.png",
         "monochromeImage": "./assets/images/tapcheck-monochrome.png"
       },
-      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "predictiveBackGestureEnabled": false,
       "package": "com.tapcheck.seeker",
       "intentFilters": [
@@ -48,10 +52,21 @@
               "scheme": "https",
               "host": "photon-sol.tinyastro.io",
               "pathPrefix": "/en/lp/"
+            },
+            {
+              "scheme": "https",
+              "host": "jup.ag",
+              "pathPrefix": "/tokens/"
+            },
+            {
+              "scheme": "https",
+              "host": "birdeye.so",
+              "pathPrefix": "/token/"
             }
           ]
         }
-      ]
+      ],
+      "versionCode": 2
     },
     "web": {
       "output": "single",

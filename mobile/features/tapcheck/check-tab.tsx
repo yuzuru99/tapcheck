@@ -33,6 +33,8 @@ import {
   fetchDiscoverPage,
   fetchFeaturedDiscovery,
   inspectToken,
+  isConnectivityError,
+  walletRedirect,
   type BadgeTone,
   type FeaturedDiscoveryItem,
   type InspectResponse,
@@ -239,6 +241,11 @@ export function CheckTab({
   const [discoveryStatus, setDiscoveryStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const discoveryRequest = useRef(0)
   const inspectRequest = useRef(0)
+  // runInspect is a stable callback; read the latest wallet handler through a ref.
+  const openWallet = useRef(onInspectWallet)
+  useEffect(() => {
+    openWallet.current = onInspectWallet
+  }, [onInspectWallet])
   const [activeCategory, setActiveCategory] = useState<CategoryKey>('memes')
   const [intelTab, setIntelTab] = useState<'bundle' | 'smart' | 'holders'>('bundle')
   const [loading, setLoading] = useState(false)
@@ -339,6 +346,14 @@ export function CheckTab({
   const runInspect = useCallback(async (queryText: string) => {
     const clean = queryText.trim()
     if (!clean) return
+    // A .skr name is always a person: skip the round trip and open their wallet.
+    if (/\.skr$/i.test(clean)) {
+      ++inspectRequest.current
+      setLoading(false)
+      setError(null)
+      openWallet.current(clean.toLowerCase())
+      return
+    }
     const request = ++inspectRequest.current
     setInput(clean)
     setResult((current) => (current?.token.address === clean ? current : null))
@@ -371,6 +386,16 @@ export function CheckTab({
       void haptic.catch(() => undefined)
     } catch (err) {
       if (request !== inspectRequest.current) return
+      const wallet = walletRedirect(err)
+      if (wallet) {
+        openWallet.current(wallet)
+        return
+      }
+      // The server answered (bad input, not found): show that, never a stale copy.
+      if (!isConnectivityError(err)) {
+        setError(err instanceof Error ? err.message : 'Failed to inspect token')
+        return
+      }
       // Do not let a slow cache read overwrite a newer inspection.
       const cached = await loadInspectResult(clean)
       if (request !== inspectRequest.current) return

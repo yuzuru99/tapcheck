@@ -10,6 +10,8 @@ const ALERT_LOG_LIMIT = 25
 const COOLDOWN_MS = 30 * 60 * 1000
 
 export interface RadarAlertLogEntry {
+  /** Notification id for alerts that came from the server, so a push is logged once. */
+  id?: string
   ruleId: string
   symbol: string
   message: string
@@ -17,18 +19,45 @@ export interface RadarAlertLogEntry {
   firedAt: string
 }
 
+export interface RadarAlertTarget {
+  ruleId: string
+  tokenAddress: string
+  symbol: string | null
+  /** Sent by the server scan (push), not posted by the in-app sweep. */
+  remote: boolean
+}
+
+/** Reads a radar alert out of notification data, from either the app or the server. */
+export function readRadarAlert(data: unknown): RadarAlertTarget | null {
+  if (!data || typeof data !== 'object') return null
+  const d = data as Record<string, unknown>
+  if (typeof d.ruleId !== 'string' || typeof d.tokenAddress !== 'string') return null
+  if (d.type !== undefined && d.type !== 'radar_alert') return null
+  return {
+    ruleId: d.ruleId,
+    tokenAddress: d.tokenAddress,
+    symbol: typeof d.symbol === 'string' ? d.symbol : null,
+    remote: d.source !== 'local',
+  }
+}
+
 /**
- * Foreground presentation: show the banner even while the app is open.
- * Registered at module scope so both the app and the background task see it.
+ * Foreground presentation: show the banner even while the app is open, except a
+ * server push for a rule the in-app sweep already announced within the cooldown
+ * (the app open means both paths see the same trigger).
  */
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: false,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async (notification) => {
+      const alert = readRadarAlert(notification.request.content.data)
+      const show = alert?.remote ? await claimRemoteAlert(notification, alert) : true
+      return {
+        shouldShowBanner: show,
+        shouldShowList: show,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+      }
+    },
   })
 }
 
@@ -93,6 +122,70 @@ async function appendAlertLog(entries: RadarAlertLogEntry[]): Promise<void> {
   }
 }
 
+/**
+ * Records a server push in the alert log and cooldowns. Returns false when the
+ * in-app sweep already alerted this rule inside the cooldown window.
+ */
+async function claimRemoteAlert(notification: Notifications.Notification, alert: RadarAlertTarget): Promise<boolean> {
+  const id = notification.request.identifier
+  const log = await loadAlertLog()
+  if (log.some((entry) => entry.id === id)) return false
+  const now = Date.now()
+  const cooldowns = await loadCooldowns()
+  if (now - (cooldowns[alert.ruleId] ?? 0) <= COOLDOWN_MS) return false
+  await appendAlertLog([
+    {
+      id,
+      ruleId: alert.ruleId,
+      symbol: alert.symbol ?? notification.request.content.title ?? 'Radar',
+      message: notification.request.content.body ?? '',
+      currentValue: null,
+      firedAt: new Date(notification.date || now).toISOString(),
+    },
+  ])
+  cooldowns[alert.ruleId] = now
+  await saveCooldowns(cooldowns)
+  return true
+}
+
+/**
+ * Pushes that arrived while TapCheck was closed are shown by Android directly.
+ * Copy them into the alert log when the app opens, so the Radar log is complete.
+ */
+export async function syncDeliveredRadarAlerts(): Promise<void> {
+  if (Platform.OS === 'web') return
+  try {
+    const delivered = await Notifications.getPresentedNotificationsAsync()
+    const log = await loadAlertLog()
+    const known = new Set(log.map((entry) => entry.id).filter(Boolean))
+    const entries: RadarAlertLogEntry[] = []
+    for (const notification of delivered) {
+      const alert = readRadarAlert(notification.request.content.data)
+      const id = notification.request.identifier
+      if (!alert?.remote || known.has(id)) continue
+      entries.push({
+        id,
+        ruleId: alert.ruleId,
+        symbol: alert.symbol ?? notification.request.content.title ?? 'Radar',
+        message: notification.request.content.body ?? '',
+        currentValue: null,
+        firedAt: new Date(notification.date || Date.now()).toISOString(),
+      })
+    }
+    if (entries.length === 0) return
+    entries.sort((a, b) => b.firedAt.localeCompare(a.firedAt))
+    await appendAlertLog(entries)
+    // The user has already seen these; the in-app sweep should not repeat them.
+    const cooldowns = await loadCooldowns()
+    for (const entry of entries) {
+      cooldowns[entry.ruleId] = Math.max(cooldowns[entry.ruleId] ?? 0, Date.parse(entry.firedAt))
+    }
+    await saveCooldowns(cooldowns)
+  } catch {
+    // The log is a convenience; a missed copy is not worth surfacing.
+  }
+}
+
 export async function clearAlertLog(): Promise<void> {
   try {
     await AsyncStorage.removeItem(ALERT_LOG_KEY)
@@ -132,7 +225,8 @@ export async function notifyRadarTriggers(results: RadarCheckResult[]): Promise<
   }
 
   if (Platform.OS === 'web') return 0
-  if (!(await ensureRadarNotificationPermission())) return 0
+  // Never prompt from a sweep: asking is the user's call in the Radar tab.
+  if (!(await hasRadarNotificationPermission())) return 0
 
   let shown = 0
   for (const result of fresh) {
@@ -141,7 +235,13 @@ export async function notifyRadarTriggers(results: RadarCheckResult[]): Promise<
         content: {
           title: `Radar · ${result.symbol}`,
           body: result.message,
-          data: { ruleId: result.ruleId, tokenAddress: result.tokenAddress },
+          data: {
+            type: 'radar_alert',
+            source: 'local',
+            ruleId: result.ruleId,
+            tokenAddress: result.tokenAddress,
+            symbol: result.symbol,
+          },
         },
         trigger: null,
       })
