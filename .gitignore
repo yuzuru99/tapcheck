@@ -22,3 +22,9 @@ web-build/
 npm-debug.*
 .DS_Store
 Thumbs.db
+
+# Credentials — service-account keys and Firebase client config never go in the repo
+*service-account*.json
+google-services.json
+GoogleService-Info.plist
+_secrets/

@@ -36,6 +36,12 @@ yarn-error.*
 # local env files
 .env*.local
 .env
+/google-services.json
+/firebase-service-account*.json
+# Google/Firebase service-account keys (FCM V1, Play) belong in EAS credentials, never in the repo
+*service-account*.json
+api-*-*.json
+*.p12
 
 # typescript
 *.tsbuildinfo

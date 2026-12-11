@@ -50,15 +50,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Fail if a real .env / .dev.vars is tracked
+      - name: Fail if a secret file or private key is tracked
         run: |
           set -e
           fail=0
-          for f in backend/.dev.vars backend/.env mobile/.env; do
+          for f in backend/.dev.vars backend/.env mobile/.env mobile/google-services.json; do
             if git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
               echo "::error file=$f::secret file is tracked by git"
               fail=1
             fi
           done
+          # Any tracked JSON that is a Google service account (FCM V1 / Play key).
+          while IFS= read -r f; do
+            if grep -q '"type"[[:space:]]*:[[:space:]]*"service_account"' "$f"; then
+              echo "::error file=$f::service-account key is tracked by git"
+              fail=1
+            fi
+          done < <(git ls-files '*.json')
+          # Private keys and API keys pasted into any tracked file.
+          if git grep -nIE 'BEGIN [A-Z ]*PRIVATE KEY|CG-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|ghp_[A-Za-z0-9]{36}' -- . ':!.github/workflows/ci.yml'; then
+            echo "::error::private key or API key found in a tracked file"
+            fail=1
+          fi
           if [ "$fail" -ne 0 ]; then exit 1; fi
           echo "ok — no secret files tracked"
