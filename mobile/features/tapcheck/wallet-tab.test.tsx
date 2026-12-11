@@ -6,7 +6,10 @@ import { WalletTab } from './wallet-tab'
 const wallet = vi.hoisted(() => ({ connect: vi.fn(), disconnect: vi.fn() }))
 vi.mock('@/components/seeker-wallet-provider', () => ({ useSeekerWallet: () => wallet }))
 const fetchWallet = vi.hoisted(() => vi.fn())
-vi.mock('@/services/tapcheck-api', () => ({ fetchWalletSentinel: fetchWallet }))
+vi.mock('@/services/tapcheck-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/tapcheck-api')>()),
+  fetchWalletSentinel: fetchWallet,
+}))
 vi.mock('@/services/pnl-history', () => ({ recordPnlSnapshot: async () => [], toChartSeries: () => [] }))
 vi.mock('@/components/sparkline-chart', () => ({ SparklineChart: () => null }))
 vi.mock('lucide-react-native', () => ({
@@ -71,4 +74,35 @@ describe('WalletTab authorization', () => {
     expect(screen.getByTestId('wallet-connect')).toBeTruthy()
     expect(screen.queryByTestId('wallet-devnet-sign')).toBeNull()
   })
+})
+
+it('opens native SOL from the holdings list as wrapped SOL, which Check can inspect', async () => {
+  const response = walletResponse('alice.skr')
+  response.holdings = [
+    {
+      address: '11111111111111111111111111111111',
+      symbol: 'SOL',
+      name: 'Solana',
+      imageUrl: null,
+      balance: 0.1,
+      valueUsd: 5.81,
+      priceUsd: 58.1,
+      priceChange24hPct: -4.8,
+      realisedPnlUsd: null,
+      unrealisedPnlUsd: null,
+      riskTag: 'SAFE',
+    },
+  ]
+  fetchWallet.mockReset().mockResolvedValue(response)
+  const onSelectToken = vi.fn()
+  await render(
+    <WalletTab
+      inspectedWallet="alice.skr"
+      refreshNonce={0}
+      onClearInspectedWallet={vi.fn()}
+      onSelectToken={onSelectToken}
+    />,
+  )
+  await fireEvent.press(await screen.findByLabelText('SOL'))
+  expect(onSelectToken).toHaveBeenCalledWith('So11111111111111111111111111111111111111112')
 })

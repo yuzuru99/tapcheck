@@ -19,6 +19,8 @@ import { Platform } from 'react-native'
  */
 
 export const SOL_MINT = 'So11111111111111111111111111111111111111112'
+/** Native SOL as wallets list it (System Program id): SOL itself, never a swap target. */
+const NATIVE_SOL_ADDRESS = '11111111111111111111111111111111'
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 
 export const BACKPACK = {
@@ -62,7 +64,7 @@ const defaultDeps: SwapDeps = {
 
 /** A swap makes sense for any SPL mint except SOL itself (the side being sold). */
 export function canSwapToken(mint: string | null | undefined): mint is string {
-  return typeof mint === 'string' && SOLANA_ADDRESS.test(mint) && mint !== SOL_MINT
+  return typeof mint === 'string' && SOLANA_ADDRESS.test(mint) && mint !== SOL_MINT && mint !== NATIVE_SOL_ADDRESS
 }
 
 export function backpackSwapUrl(outputMint: string, inputMint: string = SOL_MINT): string {

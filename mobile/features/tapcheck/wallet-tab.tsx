@@ -20,7 +20,7 @@ import { Pill } from '@/components/ui/pill'
 import { SkeletonRow } from '@/components/ui/skeleton'
 import { LogOut, UserSearch, Wallet as WalletIcon } from 'lucide-react-native'
 import { hasHoldingPrice, walletHoldingIdentity, walletHoldingsView } from './wallet-holdings'
-import { fetchWalletSentinel, type WalletResponse } from '@/services/tapcheck-api'
+import { fetchWalletSentinel, inspectableMint, type WalletResponse } from '@/services/tapcheck-api'
 import { recordPnlSnapshot, toChartSeries, type PnlSnapshot } from '@/services/pnl-history'
 import { SparklineChart } from '@/components/sparkline-chart'
 
@@ -396,7 +396,7 @@ export function WalletTab({ inspectedWallet, refreshNonce, onClearInspectedWalle
                     badge={priced ? badge : 'UNPRICED'}
                     tone={priced ? tone : 'neutral'}
                     onPress={() => {
-                      if (h.address && h.address.length >= 32) onSelectToken(h.address)
+                      if (h.address && h.address.length >= 32) onSelectToken(inspectableMint(h.address))
                     }}
                   />
                 )

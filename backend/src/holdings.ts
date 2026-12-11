@@ -31,6 +31,8 @@ export interface HoldingClassificationInput {
 const NATIVE_SOL = '11111111111111111111111111111111';
 /** Native SOL uses the system program id as its mint address. */
 export const NATIVE_SOL_ADDRESS = NATIVE_SOL;
+/** The SPL mint that represents SOL on DEXes; native SOL is inspected as this. */
+export const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112';
 
 export function isIssuerManaged(address: string): boolean {
   return address === NATIVE_SOL || KNOWN_ISSUER_MANAGED_MINTS.has(address);

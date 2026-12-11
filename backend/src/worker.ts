@@ -4,7 +4,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { analyzeMemecoinIntel } from './bundleAnalyzer.js';
 import { CoinGeckoClient } from './coingecko.js';
 import { BASE58_REGEX, parseSolanaInput } from './parser.js';
-import { classifyHolding, NATIVE_SOL_ADDRESS } from './holdings.js';
+import { classifyHolding, NATIVE_SOL_ADDRESS, WRAPPED_SOL_MINT } from './holdings.js';
 import { probeAmountRaw, probeSellRoute } from './jupiter.js';
 import { isEmptyMarket, parseMarketSnapshot } from './marketData.js';
 import { parseOhlcvRows, tailHours } from './chart.js';
@@ -599,7 +599,9 @@ app.get('/api/inspect', async (c) => {
   }
 
   const endpointsUsed: EndpointStatus[] = [];
-  let resolvedAddress = parsed.value;
+  // Wallet payloads list native SOL under the System Program id, which is not a
+  // token: inspect it as wrapped SOL, the mint DEX pools and CoinGecko use.
+  let resolvedAddress = parsed.value === NATIVE_SOL_ADDRESS ? WRAPPED_SOL_MINT : parsed.value;
   const skrDomain: string | null = null;
 
   if (parsed.kind === 'SKR_DOMAIN') {
@@ -783,13 +785,16 @@ app.get('/api/inspect', async (c) => {
 
   // Sell probe (a token you cannot swap back to SOL is the classic honeypot) and
   // the coin-indexed market block are independent, so they run together.
+  // Wrapped SOL is SOL: it always unwraps 1:1, and its on-chain supply is 0, so
+  // a Jupiter probe would have no amount to quote and report "unknown".
+  const isSol = resolvedAddress === NATIVE_SOL_ADDRESS || resolvedAddress === WRAPPED_SOL_MINT;
   const [probe, marketRes] = await Promise.all([
-    resolvedAddress !== NATIVE_SOL_ADDRESS
-      ? probeSellRoute(
+    isSol
+      ? Promise.resolve({ sellable: true, priceImpactPct: 0 })
+      : probeSellRoute(
           resolvedAddress,
           probeAmountRaw(extracted.token.priceUsd, authorityRes.decimals, authorityRes.supplyRaw)
-        )
-      : Promise.resolve(null),
+        ),
     tokenCoinId ? cg.getCoinMarketData(tokenCoinId) : Promise.resolve(null),
   ]);
   if (probe) {

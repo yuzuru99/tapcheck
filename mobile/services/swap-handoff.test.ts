@@ -31,6 +31,7 @@ describe('swap links', () => {
   it('only offers a swap for real SPL mints other than SOL', () => {
     expect(canSwapToken(SKR)).toBe(true)
     expect(canSwapToken(SOL_MINT)).toBe(false)
+    expect(canSwapToken('11111111111111111111111111111111')).toBe(false)
     expect(canSwapToken('not a mint')).toBe(false)
     expect(canSwapToken(null)).toBe(false)
   })

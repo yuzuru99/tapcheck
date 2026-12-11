@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   extractClipboardSolanaCandidate,
+  inspectableMint,
   inspectToken,
   isConnectivityError,
   PROXY_TIMEOUT_MS,
@@ -81,5 +82,14 @@ describe('proxy errors', () => {
     const err = await pending
     expect((err as Error).message).toMatch(/took too long/)
     expect(isConnectivityError(err)).toBe(true)
+  })
+})
+
+describe('inspectableMint', () => {
+  it('turns native SOL from a wallet into the wrapped SOL mint Check can inspect', () => {
+    expect(inspectableMint('11111111111111111111111111111111')).toBe('So11111111111111111111111111111111111111112')
+    expect(inspectableMint('DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263')).toBe(
+      'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+    )
   })
 })

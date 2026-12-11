@@ -212,6 +212,15 @@ export interface RadarCheckResult {
   checkedAt: string
 }
 
+/** Native SOL as wallet APIs list it: the System Program id, which is not a token. */
+export const NATIVE_SOL_ADDRESS = '11111111111111111111111111111111'
+export const WRAPPED_SOL_MINT = 'So11111111111111111111111111111111111111112'
+
+/** The address Check can inspect for a holding: native SOL becomes wrapped SOL. */
+export function inspectableMint(address: string): string {
+  return address === NATIVE_SOL_ADDRESS ? WRAPPED_SOL_MINT : address
+}
+
 const BASE58_CANDIDATE = /\b([1-9A-HJ-NP-Za-km-z]{32,44})\b/
 const SKR_CANDIDATE = /\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.skr)\b/i
 
