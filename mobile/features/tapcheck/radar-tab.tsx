@@ -15,7 +15,7 @@ import {
   notifyRadarTriggers,
   type RadarAlertLogEntry,
 } from '@/services/radar-notifications'
-import { registerRadarBackgroundTask } from '@/services/radar-task'
+import { startRadarSweep } from '@/services/radar-task'
 import { isRadarPushConfigured, type PushSyncResult } from '@/services/push-register'
 
 interface RadarTabProps {
@@ -114,7 +114,7 @@ export function RadarTab({
   useEffect(() => {
     void (async () => {
       setAlertLog(await loadAlertLog())
-      setForegroundChecksOn(await registerRadarBackgroundTask())
+      setForegroundChecksOn(await startRadarSweep())
     })()
     void hasRadarNotificationPermission().then(
       (granted) => setNotificationState(granted ? 'allowed' : 'off'),

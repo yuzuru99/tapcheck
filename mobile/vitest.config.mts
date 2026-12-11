@@ -19,8 +19,8 @@ export default defineConfig({
   },
   test: {
     coverage: {
-      exclude: ['**/*.config.*', '**/*.test.*', 'android/**', 'app.json', 'dist/**', 'index.js', 'test/**'],
-      include: ['app/**', 'components/**', 'constants/**', 'features/**', 'utils/**'],
+      exclude: ['**/*.config.*', '**/*.test.*', 'android/**', 'app.json', 'dist/**', 'index.js'],
+      include: ['app/**', 'components/**', 'constants/**', 'features/**', 'services/**'],
       provider: 'v8',
       reporter: ['text', 'lcov'],
     },

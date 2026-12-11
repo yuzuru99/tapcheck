@@ -3,7 +3,7 @@ import type { WalletResponse } from '@/services/tapcheck-api'
 import { describe, expect, it, vi } from 'vitest'
 import { WalletTab } from './wallet-tab'
 
-const wallet = vi.hoisted(() => ({ connect: vi.fn(), disconnect: vi.fn(), sendTransactions: vi.fn() }))
+const wallet = vi.hoisted(() => ({ connect: vi.fn(), disconnect: vi.fn() }))
 vi.mock('@/components/seeker-wallet-provider', () => ({ useSeekerWallet: () => wallet }))
 const fetchWallet = vi.hoisted(() => vi.fn())
 vi.mock('@/services/tapcheck-api', () => ({ fetchWalletSentinel: fetchWallet }))
@@ -70,6 +70,5 @@ describe('WalletTab authorization', () => {
     await renderWallet()
     expect(screen.getByTestId('wallet-connect')).toBeTruthy()
     expect(screen.queryByTestId('wallet-devnet-sign')).toBeNull()
-    expect(wallet.sendTransactions).not.toHaveBeenCalled()
   })
 })

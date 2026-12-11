@@ -1,22 +1,5 @@
-import {
-  DappIdentity,
-  SeekerConnect,
-  SeekerSignInPayload,
-  SeekerSignInResult,
-  StoredAuthorization,
-} from '@solana-mobile/seeker-connect-react-native'
-import {
-  Address,
-  appendTransactionMessageInstructions,
-  compileTransaction,
-  createTransactionMessage,
-  getBase58Decoder,
-  getTransactionEncoder,
-  Instruction,
-  pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
-} from '@solana/kit'
+import { DappIdentity, SeekerConnect, StoredAuthorization } from '@solana-mobile/seeker-connect-react-native'
+import type { Address } from '@solana/kit'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Client, createDefaultClient, SolanaCluster } from '@wallet-ui/react-native-kit'
 import { createContext, PropsWithChildren, useContext, useMemo } from 'react'
@@ -26,6 +9,10 @@ export interface SeekerWalletAccount {
   label: string
 }
 
+/**
+ * TapCheck is read-only: Seeker Connect / MWA is used only to authorize a public Mainnet address.
+ * The context deliberately exposes no way to sign a message or a transaction.
+ */
 export interface SeekerWalletContextValue {
   account?: SeekerWalletAccount
   chain: string
@@ -33,9 +20,6 @@ export interface SeekerWalletContextValue {
   connect: () => Promise<SeekerWalletAccount>
   disconnect: () => Promise<void>
   identity: DappIdentity
-  sendTransactions: (instructions: Instruction[]) => Promise<string>
-  signIn: (payload?: SeekerSignInPayload) => Promise<SeekerSignInResult>
-  signMessages: (message: Uint8Array) => Promise<Uint8Array>
 }
 
 const SeekerWalletContext = createContext<SeekerWalletContextValue>({} as SeekerWalletContextValue)
@@ -75,17 +59,6 @@ export function SeekerWalletProvider({
       queryClient.setQueryData(queryKey, next)
     }
 
-    async function resolveConnectedAccount(): Promise<SeekerWalletAccount> {
-      if (account) return account
-      const cachedAuth = queryClient.getQueryData<StoredAuthorization | null>(queryKey)
-      const fromCache = toAccount(cachedAuth)
-      if (fromCache) return fromCache
-      const restored = await (await seeker()).restore()
-      const fromRestore = restored?.chain === chain ? toAccount(restored) : undefined
-      if (fromRestore) return fromRestore
-      throw new Error('Connect a wallet first')
-    }
-
     return {
       account,
       chain,
@@ -100,31 +73,6 @@ export function SeekerWalletProvider({
         await setAuthorization(null)
       },
       identity,
-      async sendTransactions(instructions) {
-        const { address } = await resolveConnectedAccount()
-        const { value: latestBlockhash } = await client.rpc.getLatestBlockhash().send()
-        const transaction = pipe(
-          createTransactionMessage({ version: 0 }),
-          (message) => setTransactionMessageFeePayer(address, message),
-          (message) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, message),
-          (message) => appendTransactionMessageInstructions(instructions, message),
-          compileTransaction,
-        )
-        const payload = new Uint8Array(getTransactionEncoder().encode(transaction))
-        const [signature] = await (await seeker()).signAndSendTransactions([payload])
-        return getBase58Decoder().decode(signature)
-      },
-      async signIn(payload) {
-        const sc = await seeker()
-        const result = await sc.signIn(payload)
-        await setAuthorization(await sc.restore())
-        return result
-      },
-      async signMessages(message) {
-        const { address } = await resolveConnectedAccount()
-        const [signed] = await (await seeker()).signMessages([address], [message])
-        return signed
-      },
     }
   }, [authorization, chain, client, identity, queryClient, queryKey])
 

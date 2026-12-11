@@ -41,7 +41,7 @@ async function tick(): Promise<void> {
 }
 
 /** Starts the in-app sweep. Returns false where it cannot run (web). */
-export async function registerRadarBackgroundTask(): Promise<boolean> {
+export async function startRadarSweep(): Promise<boolean> {
   if (Platform.OS === 'web') return false
   if (interval) return true
   interval = setInterval(() => {
@@ -53,7 +53,7 @@ export async function registerRadarBackgroundTask(): Promise<boolean> {
   return true
 }
 
-export async function unregisterRadarBackgroundTask(): Promise<void> {
+export async function stopRadarSweep(): Promise<void> {
   if (interval) {
     clearInterval(interval)
     interval = null

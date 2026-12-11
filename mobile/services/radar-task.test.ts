@@ -24,8 +24,8 @@ describe('radar task', () => {
     expect(source).toMatch(/setInterval/)
   })
 
-  it('keeps the API the app and radar tab already call', () => {
-    expect(source).toMatch(/export async function registerRadarBackgroundTask\(\): Promise<boolean>/)
-    expect(source).toMatch(/export async function unregisterRadarBackgroundTask\(\): Promise<void>/)
+  it('exposes a foreground sweep, not a background task', () => {
+    expect(source).toMatch(/export async function startRadarSweep\(\): Promise<boolean>/)
+    expect(source).toMatch(/export async function stopRadarSweep\(\): Promise<void>/)
   })
 })

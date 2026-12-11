@@ -26,7 +26,7 @@ import { loadRadarRules, saveRadarRules } from '@/services/watchlist-store'
 import { planRadarRuleAdd, type RadarRuleAddStatus } from '@/services/radar-rules'
 import { t, useLang } from '@/services/i18n'
 import { syncRadarPush, type PushSyncResult } from '@/services/push-register'
-import { registerRadarBackgroundTask } from '@/services/radar-task'
+import { startRadarSweep } from '@/services/radar-task'
 
 type TabKey = 'check' | 'wallet' | 'radar'
 
@@ -88,7 +88,7 @@ export default function HomeScreen() {
       setRules(saved)
       setRulesLoaded(true)
     })
-    void registerRadarBackgroundTask()
+    void startRadarSweep()
   }, [])
 
   const refreshPush = useCallback(async () => {
