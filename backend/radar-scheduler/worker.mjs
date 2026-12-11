@@ -20,14 +20,18 @@ export default {
     console.log('Radar scan completed', {
       users: summary.users,
       rules: summary.rules,
+      mints: summary.mints,
+      scannedMints: summary.scannedMints,
+      deferred: summary.deferred,
       evaluated: summary.evaluated,
       unavailable: summary.unavailable,
       triggered: summary.triggered,
       suppressedByCooldown: summary.suppressedByCooldown,
       poolLookupFailures: summary.poolLookupFailures,
       rwaMarketLookupFailed: summary.rwaMarketLookupFailed,
-      acceptedByExpo: summary.pushed,
-      rejectedByExpo: summary.rejected,
+      pushed: summary.pushed,
+      rejected: summary.rejected,
+      unregistered: summary.unregistered,
     })
   },
 }

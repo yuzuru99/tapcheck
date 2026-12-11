@@ -56,6 +56,11 @@ export interface WorkerEnv {
   ALLOWED_ORIGINS?: string;
   /** Native Cloudflare Rate Limiting binding (wrangler.toml → unsafe.bindings). */
   RATE_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  /**
+   * Durable Object namespace from the `tapcheck-rate-limiter` Worker
+   * (rate-limiter/worker.mjs): one object per client IP, counted globally.
+   */
+  RATE_LIMIT_DO?: RateLimitNamespace;
   /** Optional KV namespace used as a shared rate-limit counter fallback. */
   RATE_LIMIT_KV?: {
     get(key: string): Promise<string | null>;
@@ -109,43 +114,86 @@ app.use('*', async (c, next) => {
 });
 
 // ── Rate limiting ────────────────────────────────────────────────────────────
-// Priority 1: native Cloudflare Rate Limiting binding (`RATE_LIMITER`, see
-//   wrangler.toml) — enforced by the edge across every isolate.
-// Priority 2: KV counter (`RATE_LIMIT_KV`) — shared across isolates, eventually
-//   consistent (KV allows ~1 write/sec/key, so it under-counts bursts).
-// Priority 3: per-isolate memory — local dev only, NOT real production protection.
+// Per client IP, first available tier wins:
+// 1. RATE_LIMITER  — native Cloudflare Rate Limiting binding (Workers only).
+// 2. RATE_LIMIT_DO — Durable Object in the tapcheck-rate-limiter Worker. Global
+//    and exact, no KV writes; this is the production tier for the Pages project.
+// 3. RATE_LIMIT_KV — KV counter (eventually consistent, spends KV write quota).
+// 4. per-isolate memory — local dev, and the fallback if a tier above errors.
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQUESTS = 60;
+/**
+ * Generous on purpose: Indonesian carriers put many phones behind one CGNAT
+ * address, and a global counter (unlike the old per-isolate one) really counts
+ * all of them together.
+ */
+export const RATE_MAX_REQUESTS = 120;
+/** A slow limiter must not slow the API: past this, fall back to memory. */
+const RATE_LIMIT_DO_TIMEOUT_MS = 1_500;
 
-interface KvLike {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+interface RateLimitHit {
+  allowed: boolean;
+  retryAfterMs: number;
 }
 
-interface RateLimiterBinding {
-  limit(options: { key: string }): Promise<{ success: boolean }>;
+export interface RateLimitNamespace {
+  idFromName(name: string): unknown;
+  get(id: never): { hit(limit: number, windowMs: number): Promise<RateLimitHit> };
+}
+
+interface RateLimitVerdict {
+  limited: boolean;
+  retryAfterSec: number;
 }
 
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
-async function isRateLimited(env: WorkerEnv, ip: string): Promise<boolean> {
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('rate limiter timeout')), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function checkRateLimit(env: WorkerEnv, ip: string): Promise<RateLimitVerdict> {
+  const windowSec = Math.ceil(RATE_WINDOW_MS / 1000);
   const native = env.RATE_LIMITER;
   if (native && typeof native.limit === 'function') {
     const res = await native.limit({ key: ip });
-    return !res.success;
+    return { limited: !res.success, retryAfterSec: windowSec };
   }
 
-  const kv = env.RATE_LIMIT_KV;
-  if (kv) {
-    const windowKey = Math.floor(Date.now() / RATE_WINDOW_MS).toString();
-    const key = `rl:${windowKey}:${ip}`;
+  const durable = env.RATE_LIMIT_DO;
+  if (durable) {
     try {
-      const current = Number((await kv.get(key)) ?? '0');
-      if (current >= RATE_MAX_REQUESTS) return true;
-      await kv.put(key, String(current + 1), { expirationTtl: 120 });
-      return false;
+      const stub = durable.get(durable.idFromName(ip) as never);
+      const res = await withTimeout(stub.hit(RATE_MAX_REQUESTS, RATE_WINDOW_MS), RATE_LIMIT_DO_TIMEOUT_MS);
+      return { limited: !res.allowed, retryAfterSec: Math.max(1, Math.ceil(res.retryAfterMs / 1000)) };
     } catch {
-      // KV unavailable → fail open rather than locking users out of the app
+      // Limiter unavailable: fall through to the per-isolate guard rather than
+      // failing every request.
+    }
+  } else {
+    const kv = env.RATE_LIMIT_KV;
+    if (kv) {
+      const windowKey = Math.floor(Date.now() / RATE_WINDOW_MS).toString();
+      const key = `rl:${windowKey}:${ip}`;
+      try {
+        const current = Number((await kv.get(key)) ?? '0');
+        if (current >= RATE_MAX_REQUESTS) return { limited: true, retryAfterSec: windowSec };
+        await kv.put(key, String(current + 1), { expirationTtl: 120 });
+        return { limited: false, retryAfterSec: 0 };
+      } catch {
+        // KV unavailable → fall back to memory rather than locking users out.
+      }
     }
   }
 
@@ -158,18 +206,24 @@ async function isRateLimited(env: WorkerEnv, ip: string): Promise<boolean> {
   const bucket = rateBuckets.get(ip);
   if (!bucket || now > bucket.resetAt) {
     rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-    return false;
+    return { limited: false, retryAfterSec: 0 };
   }
   bucket.count += 1;
-  return bucket.count > RATE_MAX_REQUESTS;
+  return {
+    limited: bucket.count > RATE_MAX_REQUESTS,
+    retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
+  };
 }
 
 app.use('/api/*', async (c, next) => {
+  // The scheduler is authenticated by CRON_SECRET and shares Cloudflare egress IPs.
+  if (c.req.path === '/api/watch/scan') return next();
   const ip =
     c.req.header('cf-connecting-ip') ??
     c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ??
     'local';
-  if (await isRateLimited(c.env, ip)) {
+  const verdict = await checkRateLimit(c.env, ip);
+  if (verdict.limited) {
     // Tell clients when they may retry instead of letting them hammer the edge.
     return c.json(
       {
@@ -177,7 +231,7 @@ app.use('/api/*', async (c, next) => {
         message: 'Too many requests. Please wait a moment and try again.',
       },
       429,
-      { 'Retry-After': String(Math.ceil(RATE_WINDOW_MS / 1000)) }
+      { 'Retry-After': String(verdict.retryAfterSec) }
     );
   }
   await next();
