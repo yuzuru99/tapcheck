@@ -108,6 +108,22 @@ export async function getMintAuthorityFlags(
   };
 }
 
+const SYSTEM_PROGRAM = '11111111111111111111111111111111';
+
+/**
+ * True when the address is a plain wallet (owned by the System Program), so a
+ * wallet pasted into Check can be sent to the Wallet tab instead of "not found".
+ * Unknown (RPC down, account never funded) is false: the caller keeps its
+ * normal not-found answer.
+ */
+export async function isWalletAccount(rpcUrl: string, address: string): Promise<boolean> {
+  const info = await rpcCall<{ value: { owner?: string } | null }>(rpcUrl, 'getAccountInfo', [
+    address,
+    { encoding: 'base64', dataSlice: { offset: 0, length: 0 } },
+  ]);
+  return info?.value?.owner === SYSTEM_PROGRAM;
+}
+
 export async function getSkrTokenBalance(rpcUrl: string, walletAddress: string): Promise<number> {
   const result = await rpcCall<{
     value?: Array<{

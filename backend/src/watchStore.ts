@@ -35,6 +35,15 @@ export interface KvStore {
 export const WATCH_PREFIX = 'watch:';
 export const MAX_RULES = 25;
 export const PUSH_COOLDOWN_SECONDS = 30 * 60;
+/**
+ * A registration the app has not refreshed for this long is dropped by KV, so
+ * uninstalled apps do not stay on the scan list forever. The app re-syncs every
+ * time it comes to the foreground.
+ */
+export const REGISTRATION_TTL_SECONDS = 30 * 24 * 60 * 60;
+/** An unchanged registration is only rewritten (to extend its TTL) after this long. */
+export const REGISTRATION_REFRESH_MS = 3 * 24 * 60 * 60 * 1000;
+const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export function pushCooldownKey(token: string, ruleId: string): string {
   return `watch-push:${token}:${ruleId}`;
@@ -50,12 +59,17 @@ export function sanitiseRules(input: unknown): WatchRule[] {
   if (!Array.isArray(input)) return [];
   const allowed = new Set(['LP_DROP_PCT', 'PRICE_BELOW', 'PRICE_ABOVE', 'RWA_SPREAD_BELOW']);
   const rules: WatchRule[] = [];
-  for (const raw of input.slice(0, MAX_RULES)) {
+  const ids = new Set<string>();
+  for (const raw of input) {
+    if (rules.length >= MAX_RULES) break;
     if (!raw || typeof raw !== 'object') continue;
     const rule = raw as Record<string, unknown>;
     if (
       typeof rule.id !== 'string' ||
+      !rule.id.trim() ||
+      ids.has(rule.id.slice(0, 80)) ||
       typeof rule.tokenAddress !== 'string' ||
+      !SOLANA_ADDRESS.test(rule.tokenAddress) ||
       typeof rule.symbol !== 'string' ||
       typeof rule.threshold !== 'number' ||
       !Number.isFinite(rule.threshold) ||
@@ -64,6 +78,7 @@ export function sanitiseRules(input: unknown): WatchRule[] {
     ) {
       continue;
     }
+    ids.add(rule.id.slice(0, 80));
     rules.push({
       id: rule.id.slice(0, 80),
       tokenAddress: rule.tokenAddress,
@@ -89,12 +104,28 @@ export async function saveRegistration(
   rules: WatchRule[],
   now: Date
 ): Promise<WatchRegistration> {
+  // KV writes are the scarce quota (1,000/day on the free plan) and the app syncs
+  // on every foreground, so an unchanged, recently written registration is kept.
+  const existingRaw = await kv.get(registrationKey(token));
+  if (existingRaw) {
+    try {
+      const existing = JSON.parse(existingRaw) as WatchRegistration;
+      const age = now.getTime() - Date.parse(existing.updatedAt);
+      if (JSON.stringify(existing.rules) === JSON.stringify(rules) && age >= 0 && age < REGISTRATION_REFRESH_MS) {
+        return existing;
+      }
+    } catch {
+      // Corrupt entry: overwrite it below.
+    }
+  }
   const registration: WatchRegistration = { expoPushToken: token, rules, updatedAt: now.toISOString() };
-  await kv.put(registrationKey(token), JSON.stringify(registration));
+  await kv.put(registrationKey(token), JSON.stringify(registration), { expirationTtl: REGISTRATION_TTL_SECONDS });
   return registration;
 }
 
 export async function deleteRegistration(kv: KvStore, token: string): Promise<void> {
+  // Deleting a key that is not there still costs a write.
+  if ((await kv.get(registrationKey(token))) === null) return;
   await kv.delete(registrationKey(token));
 }
 

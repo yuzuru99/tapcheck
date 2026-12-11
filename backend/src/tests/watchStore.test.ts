@@ -104,5 +104,5 @@ test('push payload carries the rule and the app channel', () => {
   assert.equal(message.title, 'BONK radar alert');
   assert.equal(message.body, 'BONK broke above $1.9e-6');
   assert.equal(message.channelId, 'radar-alerts');
-  assert.deepEqual(message.data, { type: 'radar_alert', tokenAddress: 'addr', ruleId: 'r1' });
+  assert.deepEqual(message.data, { type: 'radar_alert', tokenAddress: 'addr', ruleId: 'r1', symbol: 'BONK' });
 });

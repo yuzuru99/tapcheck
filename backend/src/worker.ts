@@ -19,16 +19,18 @@ import {
   saveRegistration,
   type KvStore,
 } from './watchStore.js';
-import { buildPushMessages, sendExpoPush, type FiredAlert } from './push.js';
+import { buildPushMessages, sendExpoPushTickets, type FiredAlert } from './push.js';
 import { buildTelemetryRecord, type TelemetryInput } from './telemetryRecord.js';
 import { chooseIndexedMint, rankPools } from './search.js';
 import { KNOWN_ISSUER_MANAGED_MINTS, assessToken, computeSpread } from './riskEngine.js';
+import { canMatchRwaBySymbol, findRwaMarket, rwaReferencePrice } from './rwaMatch.js';
 import {
   SKR_TOKEN_MINT,
   checkSeekerGenesisToken,
   getMintRiskFlags,
   getPrimarySkrDomain,
   getSkrTokenBalance,
+  isWalletAccount,
   resolveSkrDomain,
 } from './solana.js';
 import type {
@@ -366,43 +368,31 @@ function extractTokenInspectData(
   const symbol = typeof infoAttr?.symbol === 'string' ? infoAttr.symbol : inferredSymbol;
   const name = typeof infoAttr?.name === 'string' ? infoAttr.name : symbol;
 
-  // Guard against ticker-spoofed scam tokens claiming RWA symbols:
-  // Require either an exact Solana contract match on CoinGecko OR verified listing / >= $100k pool LP.
+  // Ticker-spoofed scam tokens must not borrow a stock's reference price, so a
+  // ticker match needs a verified listing or deep liquidity (see rwaMatch.ts).
   const isVerifiedListing =
     infoAttr?.gt_verified === true ||
     (typeof infoAttr?.coingecko_coin_id === 'string' && infoAttr.coingecko_coin_id.trim().length > 0);
-  const canMatchRwaBySymbol = isVerifiedListing || (liquidityUsd !== null && liquidityUsd >= 100_000);
 
   let rwa: RwaSpreadMetrics | null = null;
-  if (Array.isArray(rwaMarkets) && symbol !== 'UNKNOWN') {
-    const symLower = symbol.toLowerCase();
-    const symStripped = symLower.replace(/(x|on|b)$/, '');
-    const matched = rwaMarkets.find((item) => {
-      const itemSym = typeof item.symbol === 'string' ? item.symbol.toLowerCase() : '';
-      const platforms = asRecord(item.platforms);
-      const solAddr = typeof platforms?.solana === 'string' ? platforms.solana : '';
-      if (solAddr === tokenAddress) return true;
-      if (!canMatchRwaBySymbol) return false;
-      return (
-        itemSym.length > 0 &&
-        (itemSym === symLower || (symLower !== symStripped && itemSym === symStripped))
-      );
-    });
-    if (matched) {
-      const tmd = asRecord(matched.tokenized_market_data);
-      const refPrice =
-        toFiniteNumber(tmd?.current_price) ?? toFiniteNumber(matched.current_price);
-      const spread = computeSpread(priceUsd, refPrice);
-      rwa = {
-        rwaId: typeof matched.id === 'string' ? matched.id : symLower,
-        assetName: typeof matched.name === 'string' ? matched.name : name,
-        issuer: typeof matched.asset_type === 'string' ? matched.asset_type : null,
-        solanaPoolPriceUsd: priceUsd,
-        referencePriceUsd: refPrice,
-        spreadPct: spread.spreadPct,
-        status: spread.status,
-      };
-    }
+  const matched = findRwaMarket(rwaMarkets, {
+    tokenAddress,
+    symbol,
+    coinId: typeof infoAttr?.coingecko_coin_id === 'string' ? infoAttr.coingecko_coin_id : null,
+    allowSymbolMatch: canMatchRwaBySymbol({ verifiedListing: isVerifiedListing, liquidityUsd }),
+  });
+  if (matched) {
+    const refPrice = rwaReferencePrice(matched);
+    const spread = computeSpread(priceUsd, refPrice);
+    rwa = {
+      rwaId: typeof matched.id === 'string' ? matched.id : symbol.toLowerCase(),
+      assetName: typeof matched.name === 'string' ? matched.name : name,
+      issuer: typeof matched.asset_type === 'string' ? matched.asset_type : null,
+      solanaPoolPriceUsd: priceUsd,
+      referencePriceUsd: refPrice,
+      spreadPct: spread.spreadPct,
+      status: spread.status,
+    };
   }
 
   const tradesList = Array.isArray(tradesRaw?.data)
@@ -556,10 +546,10 @@ app.get('/api/inspect', async (c) => {
 
   const endpointsUsed: EndpointStatus[] = [];
   let resolvedAddress = parsed.value;
-  let skrDomain: string | null = null;
+  const skrDomain: string | null = null;
 
   if (parsed.kind === 'SKR_DOMAIN') {
-    skrDomain = parsed.value;
+    // A .skr name is a person, not a token: point the app at the Wallet tab.
     const owner = await resolveSkrDomain(parsed.value);
     if (!owner) {
       return c.json(
@@ -570,7 +560,15 @@ app.get('/api/inspect', async (c) => {
         404
       );
     }
-    resolvedAddress = owner;
+    return c.json(
+      {
+        error: 'IS_WALLET',
+        message: `${parsed.value} is a wallet. Open it in the Wallet tab.`,
+        walletAddress: owner,
+        skrDomain: parsed.value,
+      },
+      422
+    );
   } else if (parsed.kind === 'SEARCH_QUERY') {
     const searchRes = await cg.searchSolanaPools(parsed.value);
     endpointsUsed.push(searchRes.status);
@@ -693,6 +691,17 @@ app.get('/api/inspect', async (c) => {
   );
 
   if (!extracted.found) {
+    if (parsed.kind === 'SOLANA_ADDRESS' && (await isWalletAccount(resolveRpcUrl(c.env), resolvedAddress))) {
+      return c.json(
+        {
+          error: 'IS_WALLET',
+          message: 'This is a wallet address. Open it in the Wallet tab.',
+          walletAddress: resolvedAddress,
+          skrDomain: null,
+        },
+        422
+      );
+    }
     return c.json(
       {
         error: 'TOKEN_NOT_FOUND',
@@ -718,15 +727,18 @@ app.get('/api/inspect', async (c) => {
   extracted.security.nonTransferable = authorityRes.nonTransferable;
   extracted.security.closeMintAuthority = authorityRes.closeMintAuthority;
 
-  // Sell probe: a token you cannot swap back to SOL is the classic honeypot.
-  // Only run when we know a price, and skip native SOL itself.
-  if (resolvedAddress !== NATIVE_SOL_ADDRESS) {
-    const probeRaw = probeAmountRaw(
-      extracted.token.priceUsd,
-      authorityRes.decimals,
-      authorityRes.supplyRaw
-    );
-    const probe = await probeSellRoute(resolvedAddress, probeRaw);
+  // Sell probe (a token you cannot swap back to SOL is the classic honeypot) and
+  // the coin-indexed market block are independent, so they run together.
+  const [probe, marketRes] = await Promise.all([
+    resolvedAddress !== NATIVE_SOL_ADDRESS
+      ? probeSellRoute(
+          resolvedAddress,
+          probeAmountRaw(extracted.token.priceUsd, authorityRes.decimals, authorityRes.supplyRaw)
+        )
+      : Promise.resolve(null),
+    tokenCoinId ? cg.getCoinMarketData(tokenCoinId) : Promise.resolve(null),
+  ]);
+  if (probe) {
     extracted.security.sellable = probe.sellable;
     extracted.security.sellPriceImpactPct = probe.priceImpactPct;
   }
@@ -735,11 +747,10 @@ app.get('/api/inspect', async (c) => {
     ? (categoriesRes.data?.categories as string[])
     : null;
 
-  // Coin-indexed market block: market cap, 1h move and the ATH drawdown that
-  // the card shows next to price. Omitted entirely for unindexed tokens.
+  // Market cap, 1h move and the ATH drawdown that the card shows next to price.
+  // Omitted entirely for unindexed tokens.
   let marketBlock: ReturnType<typeof parseMarketSnapshot> | undefined;
-  if (tokenCoinId) {
-    const marketRes = await cg.getCoinMarketData(tokenCoinId);
+  if (marketRes) {
     const snapshot = parseMarketSnapshot(marketRes.data);
     if (!isEmptyMarket(snapshot)) marketBlock = snapshot;
     if (marketRes.status) endpointsUsed.push(marketRes.status);
@@ -863,7 +874,11 @@ app.get('/api/wallet/:addressOrSkr', async (c) => {
   /** mint address -> CoinGecko coin id (from the wallet payload or a lookup). */
   const coinIdByAddress = new Map<string, string>();
   const holdings: WalletHolding[] = [];
-  for (const attr of rawHoldings.slice(0, 40)) {
+  // Keep the 40 most valuable holdings, not the first 40 the API happened to list.
+  const rankedHoldings = [...rawHoldings].sort(
+    (a, b) => (toFiniteNumber(b.value_usd) ?? 0) - (toFiniteNumber(a.value_usd) ?? 0)
+  );
+  for (const attr of rankedHoldings.slice(0, 40)) {
     const address =
       typeof attr.address === 'string'
         ? attr.address
@@ -1284,25 +1299,33 @@ const ALLOWED_RULE_TYPES = new Set([
   'RWA_SPREAD_BELOW',
 ]);
 
+/**
+ * Reference price for an RWA spread rule, matched exactly like the inspect card
+ * (rwaMatch.ts) so a spread the card shows is a spread Radar can fire on.
+ */
 async function getRadarReferencePrice(
   cg: CoinGeckoClient,
   markets: Record<string, unknown>[],
-  mint: string
+  mint: string,
+  symbol: string,
+  liquidityUsd: number | null
 ): Promise<number | null> {
   if (!Array.isArray(markets) || markets.length === 0) return null;
-  const solanaMint = (market: Record<string, unknown>) => asRecord(market.platforms)?.solana;
-  let candidates = markets.filter((market) => solanaMint(market) === mint);
-  if (candidates.length === 0) {
-    const info = await cg.getTokenInfo(mint);
-    const coinId = asRecord(asRecord(info.data?.data)?.attributes)?.coingecko_coin_id;
-    if (typeof coinId !== 'string' || !coinId.trim()) return null;
-    candidates = markets.filter((market) => market.id === coinId);
-    if (candidates.length !== 1 || solanaMint(candidates[0])) return null;
-  }
-  if (candidates.length !== 1) return null;
-  const market = candidates[0];
-  return toFiniteNumber(asRecord(market.tokenized_market_data)?.current_price)
-    ?? toFiniteNumber(market.current_price);
+  const pinned = findRwaMarket(markets, { tokenAddress: mint, symbol: null, allowSymbolMatch: false });
+  if (pinned) return rwaReferencePrice(pinned);
+  const info = await cg.getTokenInfo(mint);
+  const attr = asRecord(asRecord(info.data?.data)?.attributes);
+  const coinId = typeof attr?.coingecko_coin_id === 'string' && attr.coingecko_coin_id.trim() ? attr.coingecko_coin_id : null;
+  const verifiedListing = attr?.gt_verified === true || coinId !== null;
+  const tokenSymbol = typeof attr?.symbol === 'string' && attr.symbol.trim() ? attr.symbol : symbol;
+  return rwaReferencePrice(
+    findRwaMarket(markets, {
+      tokenAddress: mint,
+      symbol: tokenSymbol,
+      coinId,
+      allowSymbolMatch: canMatchRwaBySymbol({ verifiedListing, liquidityUsd }),
+    })
+  );
 }
 
 app.post('/api/radar/check', async (c) => {
@@ -1367,7 +1390,13 @@ app.post('/api/radar/check', async (c) => {
 
       let spreadPct: number | null = null;
       if (rule.type === 'RWA_SPREAD_BELOW') {
-        const refPrice = await getRadarReferencePrice(cg, rwaMarketsRes?.data ?? [], rule.tokenAddress);
+        const refPrice = await getRadarReferencePrice(
+          cg,
+          rwaMarketsRes?.data ?? [],
+          rule.tokenAddress,
+          rule.symbol,
+          currentLp
+        );
         spreadPct = computeSpread(currentPrice, refPrice).spreadPct;
       }
 
@@ -1437,12 +1466,40 @@ app.delete('/api/watch/register', async (c) => {
   return c.json({ registered: false });
 });
 
+/**
+ * Upstream fetches one scan may spend on pool lookups. Cloudflare's free plan
+ * allows 50 subrequests per invocation and pushes and info lookups need some of
+ * that, so when more mints are watched than this, each run takes the next
+ * window of mints (rotating by run) and every mint is still covered within a
+ * few runs.
+ */
+const MAX_SCAN_ADDRESSES = 30;
+/** Expo accepts up to 100 messages per push request. */
+const EXPO_BATCH_SIZE = 100;
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const x = enc.encode(a);
+  const y = enc.encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
+/** Which window of watched mints this run covers. */
+export function scanWindow<T>(items: readonly T[], max: number, run: number): T[] {
+  if (items.length <= max) return [...items];
+  const windows = Math.ceil(items.length / max);
+  const start = (((run % windows) + windows) % windows) * max;
+  return items.slice(start, start + max);
+}
+
 app.post('/api/watch/scan', async (c) => {
   const secret = c.env.CRON_SECRET;
   if (!secret) {
     return c.json({ error: 'SCAN_NOT_CONFIGURED', message: 'CRON_SECRET is not set.' }, 503);
   }
-  if (c.req.header('x-cron-secret') !== secret) {
+  if (!constantTimeEqual(c.req.header('x-cron-secret') ?? '', secret)) {
     return c.json({ error: 'UNAUTHORIZED' }, 401);
   }
   const kv = c.env.WATCH_KV;
@@ -1457,14 +1514,19 @@ app.post('/api/watch/scan', async (c) => {
   const registrations = await listRegistrations(kv);
   const diagnostics = {
     evaluated: 0, unavailable: 0, triggered: 0, suppressedByCooldown: 0,
-    poolLookupFailures: 0, rwaMarketLookupFailed: false,
+    poolLookupFailures: 0, rwaMarketLookupFailed: false, deferred: 0, unregistered: 0,
   };
 
   // One pool and reference read per mint, shared by all matching watchers.
   const allRules = registrations.flatMap((reg) => reg.rules);
-  const addresses = [...new Set(allRules.map((rule) => rule.tokenAddress))];
-  const spreadAddresses = new Set(allRules.filter((rule) => rule.type === 'RWA_SPREAD_BELOW').map((rule) => rule.tokenAddress));
-  const rwaMarketsRes = spreadAddresses.size ? await cg.getRwaMarkets() : null;
+  const allAddresses = [...new Set(allRules.map((rule) => rule.tokenAddress))].sort();
+  const addresses = scanWindow(allAddresses, MAX_SCAN_ADDRESSES, Math.floor(Date.now() / 300_000));
+  const inWindow = new Set(addresses);
+  const spreadSymbol = new Map<string, string>();
+  for (const rule of allRules) {
+    if (rule.type === 'RWA_SPREAD_BELOW' && inWindow.has(rule.tokenAddress)) spreadSymbol.set(rule.tokenAddress, rule.symbol);
+  }
+  const rwaMarketsRes = spreadSymbol.size ? await cg.getRwaMarkets() : null;
   diagnostics.rwaMarketLookupFailed = rwaMarketsRes?.status.ok === false;
   const rwaReferencePrices = new Map<string, number | null>();
 
@@ -1472,27 +1534,35 @@ app.post('/api/watch/scan', async (c) => {
   for (const address of addresses) {
     const poolsRes = await cg.getTokenPools(address);
     if (!poolsRes.status.ok) diagnostics.poolLookupFailures += 1;
-    if (spreadAddresses.has(address)) {
-      rwaReferencePrices.set(address, await getRadarReferencePrice(cg, rwaMarketsRes?.data ?? [], address));
-    }
     const poolsArr = Array.isArray(poolsRes.data?.data)
       ? (poolsRes.data.data as Array<Record<string, unknown>>)
       : [];
     const bestPool = selectDeepestPool(poolsArr);
-    signals.set(address, {
+    const signal = {
       price: extractPoolPriceForToken(bestPool, address),
       liquidityUsd: toFiniteNumber(asRecord(bestPool?.attributes)?.reserve_in_usd),
-    });
+    };
+    signals.set(address, signal);
+    const symbol = spreadSymbol.get(address);
+    if (symbol !== undefined) {
+      rwaReferencePrices.set(
+        address,
+        await getRadarReferencePrice(cg, rwaMarketsRes?.data ?? [], address, symbol, signal.liquidityUsd)
+      );
+    }
   }
 
   const checkedAt = new Date().toISOString();
   let ruleCount = 0;
-  let pushed = 0;
-  let rejected = 0;
+  const outbox: Array<{ token: string; alert: FiredAlert }> = [];
   for (const registration of registrations) {
-    const fired: FiredAlert[] = [];
+    const token = registration.expoPushToken;
     for (const rule of registration.rules) {
       ruleCount += 1;
+      if (!inWindow.has(rule.tokenAddress)) {
+        diagnostics.deferred += 1;
+        continue;
+      }
       const signal = signals.get(rule.tokenAddress) ?? { price: null, liquidityUsd: null };
       const spreadPct = rule.type === 'RWA_SPREAD_BELOW'
         ? computeSpread(signal.price, rwaReferencePrices.get(rule.tokenAddress) ?? null).spreadPct
@@ -1510,33 +1580,56 @@ app.post('/api/watch/scan', async (c) => {
         liquidityUsd: signal.liquidityUsd,
         spreadPct,
       });
-      if (verdict.triggered) {
-        fired.push({
-          ruleId: rule.id,
-          symbol: rule.symbol,
-          tokenAddress: rule.tokenAddress,
-          message: verdict.message,
-        });
+      if (!verdict.triggered) continue;
+      diagnostics.triggered += 1;
+      if (await kv.get(pushCooldownKey(token, rule.id))) {
+        diagnostics.suppressedByCooldown += 1;
+        continue;
       }
-    }
-    diagnostics.triggered += fired.length;
-    const token = registration.expoPushToken;
-    const eligible: FiredAlert[] = [];
-    for (const alert of fired) {
-      if (await kv.get(pushCooldownKey(token, alert.ruleId))) diagnostics.suppressedByCooldown += 1;
-      else eligible.push(alert);
-    }
-    const accepted = await sendExpoPush(buildPushMessages(token, eligible), c.env.EXPO_ACCESS_TOKEN);
-    pushed += accepted.length;
-    rejected += eligible.length - accepted.length;
-    for (const index of accepted) {
-      await kv.put(pushCooldownKey(token, eligible[index].ruleId), checkedAt, {
-        expirationTtl: PUSH_COOLDOWN_SECONDS,
+      outbox.push({
+        token,
+        alert: { ruleId: rule.id, symbol: rule.symbol, tokenAddress: rule.tokenAddress, message: verdict.message },
       });
     }
   }
 
-  return c.json({ users: registrations.length, rules: ruleCount, ...diagnostics, pushed, rejected, checkedAt });
+  // Every user's alerts go out in shared batches instead of one request each.
+  let pushed = 0;
+  let rejected = 0;
+  const deadTokens = new Set<string>();
+  for (let i = 0; i < outbox.length; i += EXPO_BATCH_SIZE) {
+    const batch = outbox.slice(i, i + EXPO_BATCH_SIZE);
+    const messages = batch.flatMap(({ token, alert }) => buildPushMessages(token, [alert]));
+    const tickets = await sendExpoPushTickets(messages, c.env.EXPO_ACCESS_TOKEN);
+    for (let j = 0; j < batch.length; j += 1) {
+      const ticket = tickets[j];
+      if (ticket?.ok) {
+        pushed += 1;
+        await kv.put(pushCooldownKey(batch[j].token, batch[j].alert.ruleId), checkedAt, {
+          expirationTtl: PUSH_COOLDOWN_SECONDS,
+        });
+      } else {
+        rejected += 1;
+        if (ticket?.deviceNotRegistered) deadTokens.add(batch[j].token);
+      }
+    }
+  }
+  // An uninstalled app never unregisters itself; Expo tells us instead.
+  for (const token of deadTokens) {
+    await deleteRegistration(kv, token);
+    diagnostics.unregistered += 1;
+  }
+
+  return c.json({
+    users: registrations.length,
+    rules: ruleCount,
+    mints: allAddresses.length,
+    scannedMints: addresses.length,
+    ...diagnostics,
+    pushed,
+    rejected,
+    checkedAt,
+  });
 });
 
 // Solana dApp Store required legal pages
