@@ -1,4 +1,5 @@
 import { AppConfig } from '@/constants/app-config'
+import { checkSgtOnDevice, type SgtResult, type SgtStatus } from '@/services/sgt-check'
 
 export type InspectMode = 'RWA_FAIR_PRICE' | 'LONG_TAIL_SAFETY'
 export type RiskVerdict = 'LOW_RISK' | 'MODERATE_RISK' | 'HIGH_RISK' | 'ISSUER_MANAGED'
@@ -171,6 +172,8 @@ export interface WalletResponse {
   skrDomain: string | null
   seeker: {
     hasGenesisToken: boolean
+    /** 'unknown' when the backend's RPC could not answer; absent on older backends. */
+    sgtStatus?: SgtStatus
     sgtMintAddress: string | null
     skrBalance: number
     skrMint: string
@@ -326,8 +329,50 @@ export function fetchDiscoverPage(
   )
 }
 
-export function fetchWalletSentinel(addressOrSkr: string): Promise<WalletResponse> {
-  return fetchProxyJson<WalletResponse>(`/api/wallet/${encodeURIComponent(addressOrSkr)}`)
+const SGT_CACHE_MS = 10 * 60_000
+const sgtCache = new Map<string, { result: SgtResult; at: number }>()
+
+/** Test hook: forget on-device SGT answers. */
+export function resetSgtCache(): void {
+  sgtCache.clear()
+}
+
+/**
+ * Fills in the SGT badge when the backend could not read it. The backend's RPC
+ * cannot serve the lookup from Cloudflare, so the phone asks the public RPC
+ * directly (read-only, keyless). Settled answers are cached per address so the
+ * Wallet tab and the Radar limit share one lookup.
+ */
+export async function completeSgtStatus(
+  wallet: WalletResponse,
+  check: (address: string) => Promise<SgtResult> = checkSgtOnDevice,
+  now: () => number = Date.now,
+): Promise<WalletResponse> {
+  const status = wallet.seeker.sgtStatus
+  if (wallet.seeker.hasGenesisToken || status === 'none' || status === 'verified') {
+    return { ...wallet, seeker: { ...wallet.seeker, sgtStatus: wallet.seeker.hasGenesisToken ? 'verified' : 'none' } }
+  }
+
+  const cached = sgtCache.get(wallet.address)
+  let result = cached && now() - cached.at < SGT_CACHE_MS ? cached.result : null
+  if (!result) {
+    result = await check(wallet.address)
+    if (result.status !== 'unknown') sgtCache.set(wallet.address, { result, at: now() })
+  }
+  return {
+    ...wallet,
+    seeker: {
+      ...wallet.seeker,
+      hasGenesisToken: result.status === 'verified',
+      sgtStatus: result.status,
+      sgtMintAddress: result.sgtMintAddress ?? wallet.seeker.sgtMintAddress,
+    },
+  }
+}
+
+export async function fetchWalletSentinel(addressOrSkr: string): Promise<WalletResponse> {
+  const wallet = await fetchProxyJson<WalletResponse>(`/api/wallet/${encodeURIComponent(addressOrSkr)}`)
+  return completeSgtStatus(wallet)
 }
 
 export function runRadarCheck(

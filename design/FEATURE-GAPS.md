@@ -53,6 +53,8 @@ Audit pertama 7 Des 2026, status diperbarui 11 Des 2026 dengan cek ulang ke kode
 | Push server tidak masuk alert log, bisa dobel dengan notifikasi lokal | Log tidak lengkap, alert ganda saat app terbuka | Push dicatat ke log + cooldown bersama |
 | Permission storage ikut di manifest | Permission tak perlu saat review dApp Store | `READ/WRITE_EXTERNAL_STORAGE` diblokir |
 | `scripts/smoke_public_api.py` mengimpor modul `qualia` yang tidak ada + `curl.exe` | Smoke test tidak bisa jalan | Ditulis ulang, stdlib saja, exit code non-zero saat gagal |
+| Badge selalu "NO SGT" dan kotak SKR selalu 0 | RPC publicnode menolak `getTokenAccountsByOwner` (indexed) tanpa key; kegagalan dibaca sebagai "tidak punya" → limit Radar 25 untuk pemegang SGT tidak pernah aktif | Backend kirim `sgtStatus: unknown` (bukan false); saldo SKR diambil dari data wallet CoinGecko; HP verifikasi SGT langsung ke RPC publik mainnet (read-only, tanpa key). Diuji dengan SGT asli di mainnet |
+| TOKEN PROGRAM kadang N/A | publicnode putus-sambung dari Cloudflare, fallback-nya URL yang sama | Fallback kedua yang beda (Tatum gateway) untuk baca akun |
 
 ## Yang sudah bagus — jangan diutak-atik
 

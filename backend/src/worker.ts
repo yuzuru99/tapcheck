@@ -849,6 +849,23 @@ app.get('/api/inspect', async (c) => {
   return c.json(payload);
 });
 
+/**
+ * SKR balance for the wallet card. The chain read wins; when the RPC could not
+ * answer (keyless endpoints refuse indexed calls) the CoinGecko wallet payload
+ * already lists SKR, so use that instead of reporting a false 0.
+ */
+export function resolveSkrBalance(
+  rpcBalance: number | null,
+  rawHoldings: Array<Record<string, unknown>>
+): number {
+  if (rpcBalance !== null) return rpcBalance;
+  const row = rawHoldings.find(
+    (h) => h.address === SKR_TOKEN_MINT || h.token_address === SKR_TOKEN_MINT
+  );
+  if (!row) return 0;
+  return toFiniteNumber(row.balance) ?? toFiniteNumber(row.amount) ?? 0;
+}
+
 app.get('/api/wallet/:addressOrSkr', async (c) => {
   const param = c.req.param('addressOrSkr') ?? '';
   const parsed = parseSolanaInput(param);
@@ -1073,8 +1090,9 @@ app.get('/api/wallet/:addressOrSkr', async (c) => {
     skrDomain: primarySkr,
     seeker: {
       hasGenesisToken: sgtInfo.hasGenesisToken,
+      sgtStatus: sgtInfo.status,
       sgtMintAddress: sgtInfo.sgtMintAddress,
-      skrBalance,
+      skrBalance: resolveSkrBalance(skrBalance, rawHoldings),
       skrMint: SKR_TOKEN_MINT,
     },
     portfolio: {

@@ -56,6 +56,12 @@ interface WalletTabProps {
   onSelectToken: (tokenAddress: string) => void
 }
 
+/** SGT badge text: a failed lookup must not read as "this phone has no SGT". */
+export function sgtBadgeLabel(seeker: WalletResponse['seeker']): string {
+  if (seeker.hasGenesisToken) return 'SGT VERIFIED'
+  return seeker.sgtStatus === 'unknown' ? 'SGT UNCHECKED' : 'NO SGT'
+}
+
 function formatSignedUsd(val: number | null): string {
   if (val === null || !Number.isFinite(val)) return 'N/A'
   const sign = val >= 0 ? '+' : '-'
@@ -169,7 +175,7 @@ export function WalletTab({ inspectedWallet, refreshNonce, onClearInspectedWalle
         <View style={styles.badgeLine}>
           {walletData ? (
             <Pill
-              label={walletData.seeker.hasGenesisToken ? 'SGT VERIFIED' : 'NO SGT'}
+              label={sgtBadgeLabel(walletData.seeker)}
               tone={walletData.seeker.hasGenesisToken ? 'emerald' : 'neutral'}
             />
           ) : null}

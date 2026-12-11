@@ -207,6 +207,8 @@ export interface WalletResponse {
   skrDomain: string | null;
   seeker: {
     hasGenesisToken: boolean;
+    /** 'unknown' when the RPC could not answer; the app then verifies on-device. */
+    sgtStatus: 'verified' | 'none' | 'unknown';
     sgtMintAddress: string | null;
     skrBalance: number;
     skrMint: string;

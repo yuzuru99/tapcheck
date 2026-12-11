@@ -39,11 +39,21 @@ async function rpcCallOnce<T>(rpcUrl: string, method: string, params: unknown[])
  * into "Unknown" in production. Reading through a fallback keeps the chain data
  * authoritative instead of falling back to CoinGecko guesses.
  */
-const FALLBACK_RPCS = ['https://solana-rpc.publicnode.com'];
+export const FALLBACK_RPCS = [
+  'https://solana-rpc.publicnode.com',
+  // Second keyless endpoint: answers account reads (getAccountInfo,
+  // getMultipleAccounts) when publicnode drops Worker egress, which it does
+  // intermittently. It does not serve indexed calls (getTokenAccountsByOwner).
+  'https://solana-mainnet.gateway.tatum.io',
+];
+
+/** Endpoints tried for one call: the configured RPC first, then each distinct fallback. */
+export function rpcCandidates(rpcUrl: string): string[] {
+  return [...new Set([rpcUrl, ...FALLBACK_RPCS])];
+}
 
 async function rpcCall<T>(rpcUrl: string, method: string, params: unknown[]): Promise<T | null> {
-  const candidates = [rpcUrl, ...FALLBACK_RPCS.filter((url) => url !== rpcUrl)];
-  for (const url of candidates) {
+  for (const url of rpcCandidates(rpcUrl)) {
     const result = await rpcCallOnce<T>(url, method, params);
     if (result !== null) return result;
   }
@@ -124,7 +134,17 @@ export async function isWalletAccount(rpcUrl: string, address: string): Promise<
   return info?.value?.owner === SYSTEM_PROGRAM;
 }
 
-export async function getSkrTokenBalance(rpcUrl: string, walletAddress: string): Promise<number> {
+/**
+ * SKR held by the wallet, or null when no endpoint could answer.
+ *
+ * getTokenAccountsByOwner is an "indexed" call that the keyless fallbacks
+ * refuse, so without a SOLANA_MAINNET_RPC that serves it this is null and the
+ * caller falls back to the CoinGecko balance — never a false 0.
+ */
+export async function getSkrTokenBalance(
+  rpcUrl: string,
+  walletAddress: string
+): Promise<number | null> {
   const result = await rpcCall<{
     value?: Array<{
       account?: {
@@ -143,7 +163,8 @@ export async function getSkrTokenBalance(rpcUrl: string, walletAddress: string):
     { encoding: 'jsonParsed' },
   ]);
 
-  if (!result?.value?.length) return 0;
+  if (!result) return null;
+  if (!result.value?.length) return 0;
   let total = 0;
   for (const item of result.value) {
     const amt = item.account?.data?.parsed?.info?.tokenAmount?.uiAmount;
@@ -154,10 +175,18 @@ export async function getSkrTokenBalance(rpcUrl: string, walletAddress: string):
   return total;
 }
 
+export type SgtStatus = 'verified' | 'none' | 'unknown';
+
+export interface SgtCheck {
+  status: SgtStatus;
+  hasGenesisToken: boolean;
+  sgtMintAddress: string | null;
+}
+
 export async function checkSeekerGenesisToken(
   rpcUrl: string,
   walletAddress: string
-): Promise<{ hasGenesisToken: boolean; sgtMintAddress: string | null }> {
+): Promise<SgtCheck> {
   const result = await rpcCall<{
     value?: Array<{
       account?: {
@@ -177,7 +206,11 @@ export async function checkSeekerGenesisToken(
     { encoding: 'jsonParsed' },
   ]);
 
-  const nftMints = (result?.value ?? [])
+  // RPC refused or unreachable: say so, so the app can verify on-device
+  // instead of showing a wrong "NO SGT".
+  if (!result) return { status: 'unknown', hasGenesisToken: false, sgtMintAddress: null };
+
+  const nftMints = (result.value ?? [])
     .filter((item) => {
       const amt = item.account?.data?.parsed?.info?.tokenAmount;
       return amt?.amount === '1' && amt?.decimals === 0;
@@ -187,7 +220,7 @@ export async function checkSeekerGenesisToken(
     .slice(0, 15);
 
   if (nftMints.length === 0) {
-    return { hasGenesisToken: false, sgtMintAddress: null };
+    return { status: 'none', hasGenesisToken: false, sgtMintAddress: null };
   }
 
   // Inspect Token-2022 mint extensions for SGT group address
@@ -206,7 +239,8 @@ export async function checkSeekerGenesisToken(
     } | null>;
   }>(rpcUrl, 'getMultipleAccounts', [nftMints, { encoding: 'jsonParsed' }]);
 
-  const accounts = mintInfos?.value ?? [];
+  if (!mintInfos) return { status: 'unknown', hasGenesisToken: false, sgtMintAddress: null };
+  const accounts = mintInfos.value ?? [];
   for (let i = 0; i < accounts.length; i++) {
     const extensions = accounts[i]?.data?.parsed?.info?.extensions ?? [];
     const matchesSgt = extensions.some(
@@ -215,11 +249,11 @@ export async function checkSeekerGenesisToken(
         ext.state?.metadataAddress === SGT_GROUP_ADDRESS
     );
     if (matchesSgt) {
-      return { hasGenesisToken: true, sgtMintAddress: nftMints[i] ?? null };
+      return { status: 'verified', hasGenesisToken: true, sgtMintAddress: nftMints[i] ?? null };
     }
   }
 
-  return { hasGenesisToken: false, sgtMintAddress: null };
+  return { status: 'none', hasGenesisToken: false, sgtMintAddress: null };
 }
 
 /**
